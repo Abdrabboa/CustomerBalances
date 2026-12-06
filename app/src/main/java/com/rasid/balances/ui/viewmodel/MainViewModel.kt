@@ -1233,12 +1233,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectDebitTemplate(id: Long) {
         settingsRepo.updateSelectedDebitTemplateId(id)
-        showToastMessage("تم تعيين قالب العملاء المدينين (عليهم)")
+        showToastMessage("تم تعيين قالب عليهم")
     }
 
     fun selectCreditTemplate(id: Long) {
         settingsRepo.updateSelectedCreditTemplateId(id)
-        showToastMessage("تم تعيين قالب العملاء الدائنين (لهم)")
+        showToastMessage("تم تعيين قالب لهم")
     }
 
     fun updateSeparateTemplatesByDirection(enabled: Boolean) {

@@ -206,7 +206,7 @@ fun SettingsScreen(
                 SwitchPreference(
                     checked = settings.useSeparateTemplatesByDirection,
                     onCheckedChange = viewModel::updateSeparateTemplatesByDirection,
-                    title = "فصل رسائل الدائن والمدين",
+                    title = "فصل رسائل عليهم ولهم",
                     summary = "تخصيص قالب لـ (عليه) وآخر لـ (له)",
                 )
                 HorizontalDivider()

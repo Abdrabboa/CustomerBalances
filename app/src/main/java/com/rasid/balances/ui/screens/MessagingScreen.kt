@@ -327,7 +327,7 @@ fun MessagingScreen(
                         SwitchPreference(
                             checked = settings.useSeparateTemplatesByDirection,
                             onCheckedChange = viewModel::updateSeparateTemplatesByDirection,
-                            title = "رسائل منفصلة للمدينين (عليه) والدائنين (له)",
+                            title = "رسائل منفصلة لعليهم ولهم",
                             summary = if (settings.useSeparateTemplatesByDirection) {
                                 "يتم إرسال رسالة خاصة لكل طرف تلقائياً"
                             } else {
@@ -785,7 +785,7 @@ private fun RecipientRowCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         if (customer.phone.isNotEmpty()) {
-                            LtrPhoneText(phone = customer.phone, fontSizeSp = 12f)
+                            LtrPhoneText(phone = customer.phone, fontSizeSp = 13f)
                         } else {
                             StatusPill(
                                 text = "بدون رقم",
@@ -977,7 +977,7 @@ private fun SendLogsBottomSheet(
                         ) {
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(log.customerName, style = RasidTypography.cardTitle, fontSize = 14.sp)
-                                LtrPhoneText(phone = log.phone, fontSizeSp = 12f)
+                                LtrPhoneText(phone = log.phone, fontSizeSp = 13f)
                                 if (!log.errorReason.isNullOrEmpty()) {
                                     Text(log.errorReason, style = RasidTypography.badge, color = RasidSemanticColors.oweText(isDark))
                                 }

@@ -731,7 +731,7 @@ private fun CustomerRowCard(
                         LtrPhoneText(
                             phone = customer.phone,
                             color = RasidSemanticColors.textSecondary(isDark),
-                            fontSizeSp = 12f,
+                            fontSizeSp = 13f,
                         )
                     } else {
                         Text(
@@ -833,7 +833,7 @@ private fun CustomerDetailSheet(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Text("عليه للمتجر", style = RasidTypography.body, color = RasidSemanticColors.textSecondary(isDark))
+                            Text("عليه", style = RasidTypography.body, color = RasidSemanticColors.textSecondary(isDark))
                             Text(
                                 text = "${NormalizationUtils.formatAbsAmount(customer.debitBalance)} ${customer.currency}",
                                 style = RasidTypography.rowAmount,
@@ -844,7 +844,7 @@ private fun CustomerDetailSheet(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Text("له عند المتجر", style = RasidTypography.body, color = RasidSemanticColors.textSecondary(isDark))
+                            Text("له", style = RasidTypography.body, color = RasidSemanticColors.textSecondary(isDark))
                             Text(
                                 text = "${NormalizationUtils.formatAbsAmount(customer.creditBalance)} ${customer.currency}",
                                 style = RasidTypography.rowAmount,
@@ -1057,8 +1057,8 @@ private fun CustomerDetailSheet(
                     )
                     if (transactions.isNotEmpty()) {
                         TemporalRow(
-                            label = "مجموع حركات المدين / الدائن",
-                            value = "+${NormalizationUtils.formatAbsAmount(totalTxDebits)} مدين / -${NormalizationUtils.formatAbsAmount(totalTxCredits)} دائن",
+                            label = "مجموع الحركات",
+                            value = "+${NormalizationUtils.formatAbsAmount(totalTxDebits)} عليه / -${NormalizationUtils.formatAbsAmount(totalTxCredits)} له",
                             isDark = isDark,
                         )
                     }
@@ -1202,7 +1202,7 @@ private fun CustomerDetailSheet(
                                             Text(dateFmt.format(Date(ph.timestamp)), style = RasidTypography.badge, color = RasidSemanticColors.textMuted(isDark))
                                         }
                                         val desc = if (ph.oldPhone.isNotEmpty()) "${ph.oldPhone} ← ${ph.newPhone}" else ph.newPhone
-                                        LtrPhoneText(phone = desc, fontSizeSp = 12f)
+                                        LtrPhoneText(phone = desc, fontSizeSp = 13f)
                                     }
                                 }
                             }

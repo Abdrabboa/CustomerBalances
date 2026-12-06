@@ -272,7 +272,7 @@ fun BalanceBadge(
             Text(
                 text = currency,
                 color = RasidSemanticColors.textMuted(isDark),
-                fontSize = 11.sp,
+                fontSize = 13.sp,
                 maxLines = 1,
             )
         }
@@ -459,7 +459,7 @@ fun QuickActionTile(
             )
             Text(
                 text = title,
-                fontSize = 12.sp,
+                fontSize = 13.sp,
                 color = tint,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,

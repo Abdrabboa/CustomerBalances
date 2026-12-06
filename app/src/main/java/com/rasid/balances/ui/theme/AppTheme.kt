@@ -82,14 +82,14 @@ object RasidTypography {
     val caption = TextStyle(
         fontFamily = ThmanyahSansFontFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 12.sp,
+        fontSize = 13.sp,
         lineHeight = 16.sp,
     )
 
     val badge = TextStyle(
         fontFamily = ThmanyahSansFontFamily,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 11.sp,
+        fontSize = 13.sp,
         lineHeight = 14.sp,
     )
 }

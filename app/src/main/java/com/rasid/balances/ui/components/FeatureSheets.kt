@@ -255,7 +255,7 @@ private fun ContactMatchRowCard(
                     LtrPhoneText(
                         phone = match.formattedPhone,
                         color = RasidSemanticColors.primary(isDark),
-                        fontSizeSp = 12f,
+                        fontSizeSp = 13f,
                     )
                     StatusPill(
                         text = match.quality.label,
@@ -361,7 +361,7 @@ fun AnalyticsDashboardSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 DashboardKpiCard(
-                    title = "إجمالي عليهم (مدين)",
+                    title = "إجمالي عليهم",
                     value = NormalizationUtils.formatAbsAmount(stats.totalReceivable),
                     subtitle = "${stats.oweCount} عميل • $currency",
                     valueColor = RasidSemanticColors.oweText(isDark),
@@ -369,7 +369,7 @@ fun AnalyticsDashboardSheet(
                     modifier = Modifier.weight(1f),
                 )
                 DashboardKpiCard(
-                    title = "إجمالي لهم (دائن)",
+                    title = "إجمالي لهم",
                     value = NormalizationUtils.formatAbsAmount(stats.totalPayable),
                     subtitle = "${stats.owedToCount} عميل • $currency",
                     valueColor = RasidSemanticColors.owedToText(isDark),
