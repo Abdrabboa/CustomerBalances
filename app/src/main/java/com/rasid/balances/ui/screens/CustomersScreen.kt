@@ -781,6 +781,22 @@ private fun CustomerDetailSheet(
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            // Hero: dark card with the balance and round contact actions
+            com.rasid.balances.ui.components.HeroCard(
+                label = customer.name,
+                value = "${NormalizationUtils.formatAbsAmount(customer.balance)} ${customer.currency}",
+                sub = if (customer.phone.isNotEmpty()) customer.phone else "بدون رقم هاتف",
+                pill = NormalizationUtils.directionLabel(customer.balance),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+            ) {
+                DetailRoundAction("واتساب", AppIcons.Send, isDark, onWhatsApp)
+                DetailRoundAction("اتصال", AppIcons.Phone, isDark, onDial)
+                DetailRoundAction("تعديل", AppIcons.Edit, isDark, onEdit)
+            }
+
             // 1. Two-Sided Accounting Summary Card (or clear Net balance card)
             AppCard(isDark = isDark) {
                 Column(
@@ -957,35 +973,6 @@ private fun CustomerDetailSheet(
                     textColor = RasidSemanticColors.primary(isDark),
                     onClick = onSettleDualOffset,
                     modifier = Modifier.fillMaxWidth(),
-                )
-            }
-
-            // Secondary Row: Statement focus + Contact + Edit
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                SecondaryActionButton(
-                    text = "واتساب",
-                    isDark = isDark,
-                    containerColor = RasidSemanticColors.whatsAppBg(isDark),
-                    textColor = RasidSemanticColors.whatsAppGreen,
-                    onClick = onWhatsApp,
-                    modifier = Modifier.weight(1f),
-                )
-                SecondaryActionButton(
-                    text = "اتصال",
-                    isDark = isDark,
-                    containerColor = RasidSemanticColors.primaryBg(isDark),
-                    textColor = RasidSemanticColors.primary(isDark),
-                    onClick = onDial,
-                    modifier = Modifier.weight(1f),
-                )
-                SecondaryActionButton(
-                    text = "تعديل البيانات",
-                    isDark = isDark,
-                    onClick = onEdit,
-                    modifier = Modifier.weight(1f),
                 )
             }
 
@@ -1199,6 +1186,28 @@ private fun CustomerDetailSheet(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun DetailRoundAction(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, isDark: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(20.dp)
+    Column(
+        modifier = Modifier.clip(shape).clickable(onClick = onClick).padding(4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(56.dp)
+                .shadow(3.dp, shape, ambientColor = androidx.compose.ui.graphics.Color(0x18000000), spotColor = androidx.compose.ui.graphics.Color(0x18000000))
+                .clip(shape)
+                .background(RasidSemanticColors.cardSurface(isDark)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(imageVector = icon, contentDescription = label, tint = RasidSemanticColors.textPrimary(isDark), modifier = Modifier.size(22.dp))
+        }
+        Text(label, style = RasidTypography.caption, color = RasidSemanticColors.textSecondary(isDark))
     }
 }
 
