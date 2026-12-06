@@ -44,6 +44,7 @@ import com.rasid.balances.ui.components.FloatingToastOverlay
 import com.rasid.balances.ui.components.LiquidGlassFloatingNavBar
 import com.rasid.balances.ui.components.LiquidNavTab
 import com.rasid.balances.ui.screens.CustomersScreen
+import com.rasid.balances.ui.screens.HomeScreen
 import com.rasid.balances.ui.screens.ImportScreen
 import com.rasid.balances.ui.screens.MessagingScreen
 import com.rasid.balances.ui.screens.SettingsScreen
@@ -139,6 +140,7 @@ class MainActivity : ComponentActivity() {
 
             val tabs = remember {
                 listOf(
+                    LiquidNavTab("الرئيسية", AppIcons.Wallet),
                     LiquidNavTab("العملاء", AppIcons.Users),
                     LiquidNavTab("الاستيراد", AppIcons.FileSpreadsheet),
                     LiquidNavTab("المراسلة", AppIcons.MessageCircle),
@@ -148,7 +150,7 @@ class MainActivity : ComponentActivity() {
 
             LaunchedEffect(incomingCsvEvent) {
                 incomingCsvEvent?.let { (_, uri) ->
-                    selectedTab = 1
+                    selectedTab = 2
                     viewModel.loadCsvFromUri(uri)
                     incomingCsvUriFlow.value = null
                 }
@@ -163,15 +165,17 @@ class MainActivity : ComponentActivity() {
                 Scaffold(
                     topBar = {
                         val title = when (selectedTab) {
-                            0 -> "أرصدة العملاء"
-                            1 -> "استيراد الأرصدة"
-                            2 -> "مراسلة واتساب"
+                            0 -> "الرئيسية"
+                            1 -> "العملاء"
+                            2 -> "استيراد الأرصدة"
+                            3 -> "مراسلة واتساب"
                             else -> "الإعدادات"
                         }
                         val subtitle = when (selectedTab) {
-                            0 -> settings.companyName.ifEmpty { "${stats.totalCount} عميل نشط" }
-                            1 -> "CSV • Excel • PDF"
-                            2 -> settings.companyName.ifEmpty { "إشعارات ومطالبات" }
+                            0 -> settings.companyName.ifEmpty { "أرصدة العملاء" }
+                            1 -> "${stats.totalCount} عميل نشط"
+                            2 -> "CSV • Excel • PDF"
+                            3 -> settings.companyName.ifEmpty { "إشعارات ومطالبات" }
                             else -> "التخصيص والنسخ الاحتياطي"
                         }
                         SmallTopAppBar(
@@ -179,7 +183,7 @@ class MainActivity : ComponentActivity() {
                             subtitle = subtitle,
                             color = RasidSemanticColors.canvasBg(isDark),
                             actions = {
-                                if (selectedTab != 3) {
+                                if (selectedTab in 1..3) {
                                     Box {
                                         IconButton(onClick = { showHeaderMoreMenu = true }) {
                                             Icon(
@@ -201,7 +205,7 @@ class MainActivity : ComponentActivity() {
                                                     isDark = isDark,
                                                 ) {
                                                     showHeaderMoreMenu = false
-                                                    selectedTab = 0
+                                                    selectedTab = 1
                                                     showAnalyticsSheet = true
                                                 }
                                                 HeaderOverflowItem(
@@ -218,7 +222,7 @@ class MainActivity : ComponentActivity() {
                                                     isDark = isDark,
                                                 ) {
                                                     showHeaderMoreMenu = false
-                                                    selectedTab = 0
+                                                    selectedTab = 1
                                                     viewModel.setCustomerFilter(CustomerFilterTab.ARCHIVED)
                                                 }
                                                 HeaderOverflowItem(
@@ -227,7 +231,7 @@ class MainActivity : ComponentActivity() {
                                                     isDark = isDark,
                                                 ) {
                                                     showHeaderMoreMenu = false
-                                                    selectedTab = 2
+                                                    selectedTab = 3
                                                     showTestSendDialog = true
                                                 }
                                                 HeaderOverflowItem(
@@ -236,7 +240,7 @@ class MainActivity : ComponentActivity() {
                                                     isDark = isDark,
                                                 ) {
                                                     showHeaderMoreMenu = false
-                                                    selectedTab = 2
+                                                    selectedTab = 3
                                                     showLogsSheet = true
                                                 }
                                             }
@@ -256,7 +260,7 @@ class MainActivity : ComponentActivity() {
                         )
                     },
                     floatingActionButton = {
-                        if (selectedTab == 0) {
+                        if (selectedTab == 1) {
                             FloatingActionButton(
                                 containerColor = RasidSemanticColors.primary(isDark),
                                 onClick = {
@@ -290,7 +294,30 @@ class MainActivity : ComponentActivity() {
                             .padding(top = paddingValues.calculateTopPadding()),
                     ) {
                         when (selectedTab) {
-                            0 -> CustomersScreen(
+                            0 -> HomeScreen(
+                                viewModel = viewModel,
+                                isDark = isDark,
+                                onNewCustomer = {
+                                    editingCustomer = null
+                                    showEditorSheet = true
+                                    selectedTab = 1
+                                },
+                                onOpenCustomers = { selectedTab = 1 },
+                                onOpenOverdue = { selectedTab = 1 },
+                                onImport = { selectedTab = 2 },
+                                onMessaging = { selectedTab = 3 },
+                                onAnalytics = {
+                                    selectedTab = 1
+                                    showAnalyticsSheet = true
+                                },
+                                onMatchPhones = { triggerContactAutoMatch() },
+                                onArchived = {
+                                    selectedTab = 1
+                                    viewModel.setCustomerFilter(CustomerFilterTab.ARCHIVED)
+                                },
+                                onSettings = { selectedTab = 4 },
+                            )
+                            1 -> CustomersScreen(
                                 viewModel = viewModel,
                                 isDark = isDark,
                                 showEditorSheet = showEditorSheet,
@@ -303,16 +330,16 @@ class MainActivity : ComponentActivity() {
                                     showEditorSheet = true
                                 },
                                 onDismissEditor = { showEditorSheet = false },
-                                onNavigateToImport = { selectedTab = 1 },
-                                onNavigateToBackup = { selectedTab = 3 },
+                                onNavigateToImport = { selectedTab = 2 },
+                                onNavigateToBackup = { selectedTab = 4 },
                                 onOpenContactMatcher = { triggerContactAutoMatch() },
                             )
-                            1 -> ImportScreen(
+                            2 -> ImportScreen(
                                 viewModel = viewModel,
                                 isDark = isDark,
-                                onImportCompleted = { selectedTab = 0 },
+                                onImportCompleted = { selectedTab = 1 },
                             )
-                            2 -> MessagingScreen(
+                            3 -> MessagingScreen(
                                 viewModel = viewModel,
                                 isDark = isDark,
                                 showLogsSheet = showLogsSheet,
@@ -322,11 +349,11 @@ class MainActivity : ComponentActivity() {
                                 onOpenTestSendDialog = { showTestSendDialog = true },
                                 onDismissTestSendDialog = { showTestSendDialog = false },
                                 onOpenTemplatesManager = {
-                                    selectedTab = 3
+                                    selectedTab = 4
                                     showTemplatesSheet = true
                                 },
                             )
-                            3 -> SettingsScreen(
+                            4 -> SettingsScreen(
                                 viewModel = viewModel,
                                 isDark = isDark,
                                 showTemplatesSheet = showTemplatesSheet,
