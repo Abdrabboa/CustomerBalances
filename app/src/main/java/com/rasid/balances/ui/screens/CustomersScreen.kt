@@ -38,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -652,12 +653,20 @@ private fun CustomerRowCard(
     isOverdueAlert: Boolean,
     onClick: () -> Unit,
 ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
+    val rowShape = RoundedCornerShape(20.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 5.dp)
+            .shadow(3.dp, rowShape, ambientColor = androidx.compose.ui.graphics.Color(0x18000000), spotColor = androidx.compose.ui.graphics.Color(0x18000000))
+            .clip(rowShape)
+            .background(RasidSemanticColors.cardSurface(isDark)),
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable(onClick = onClick)
-                .padding(horizontal = 4.dp, vertical = 14.dp),
+                .padding(horizontal = 14.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -730,7 +739,6 @@ private fun CustomerRowCard(
                 creditBalance = customer.creditBalance,
             )
         }
-        HorizontalDivider()
     }
 }
 

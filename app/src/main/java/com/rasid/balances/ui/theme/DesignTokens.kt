@@ -11,7 +11,7 @@ import androidx.compose.ui.unit.dp
  * - Warning: #D49A32 (alerts, duplicate files, pending confirmations)
  */
 object RasidPalette {
-    val Primary = Color(0xFF475C73)
+    val Primary = Color(0xFF2A2E35)
     val PrimaryDark = Color(0xFF9DB1C6)
 
     val Credit = Color(0xFF4A7D6A)
@@ -24,7 +24,7 @@ object RasidPalette {
     val WarningTextLight = Color(0xFF8A6A25)
     val WarningDark = Color(0xFFD1B070)
 
-    val BackgroundLight = Color(0xFFF6F5F2)
+    val BackgroundLight = Color(0xFFF3F3F1)
     val CardLight = Color(0xFFFFFFFF)
     val SurfaceMutedLight = Color(0xFFEFEDE8)
     val BorderLight = Color(0xFFE5E2DB)
@@ -53,7 +53,7 @@ object DesignTokens {
     val CardPadding = 16.dp
     val ItemInnerGap = 10.dp
 
-    val CardRadius = 18.dp
+    val CardRadius = 22.dp
     val SubCardRadius = 14.dp
     val FieldRadius = 14.dp
     val SheetRadius = 22.dp

@@ -106,7 +106,8 @@ fun AppCard(
     val shape = RoundedCornerShape(cornerRadius)
     val baseModifier = modifier
         .fillMaxWidth()
-        .border(BorderStroke(0.6.dp, borderColor), shape)
+        .shadow(3.dp, shape, ambientColor = Color(0x14000000), spotColor = Color(0x14000000))
+        .border(BorderStroke(0.5.dp, borderColor), shape)
     Card(
         modifier = baseModifier,
         cornerRadius = cornerRadius,

@@ -253,12 +253,10 @@ class MainActivity : ComponentActivity() {
                         )
                     },
                     bottomBar = {
-                        LiquidGlassFloatingNavBar(
+                        com.rasid.balances.ui.components.PillNavBar(
                             tabs = tabs,
                             selectedIndex = selectedTab,
                             onSelect = { selectedTab = it },
-                            backdrop = backdrop,
-                            isDark = isDark,
                         )
                     },
                     floatingActionButton = {
