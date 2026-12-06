@@ -207,7 +207,6 @@ fun SettingsScreen(
                     checked = settings.useSeparateTemplatesByDirection,
                     onCheckedChange = viewModel::updateSeparateTemplatesByDirection,
                     title = "فصل رسائل عليهم ولهم",
-                    summary = "تخصيص قالب لـ (عليه) وآخر لـ (له)",
                 )
                 HorizontalDivider()
 
@@ -275,14 +274,12 @@ fun SettingsScreen(
 
                 ArrowPreference(
                     title = "استعادة نسخة احتياطية سابقة",
-                    summary = "استرجاع النظام بالكامل مع فحص سلامة البيانات وكلمة المرور",
                     onClick = { openBackupForRestoreLauncher.launch(arrayOf("*/*")) },
                 )
                 HorizontalDivider()
 
                 ArrowPreference(
                     title = "اختبار سلامة نسخة احتياطية",
-                    summary = "التحقق من توقيع SHA-256 وفك التشفير دون تغيير البيانات",
                     onClick = { openBackupForVerifyLauncher.launch(arrayOf("*/*")) },
                 )
                 HorizontalDivider()
@@ -303,7 +300,6 @@ fun SettingsScreen(
             AppCard(isDark = isDark) {
                 ArrowPreference(
                     title = "السماح بالإعدادات المقيدة",
-                    summary = "معلومات التطبيق ← (⋮) ← السماح بالإعدادات المقيدة",
                     onClick = { PermissionHelper.openAppDetailsSettings(context) },
                 )
                 HorizontalDivider()
@@ -359,13 +355,11 @@ fun SettingsScreen(
                 HorizontalDivider()
                 ArrowPreference(
                     title = "تصدير جدول CSV مبسط",
-                    summary = "مشاركة قائمة الأرصدة فقط كجدول Excel/CSV",
                     onClick = { viewModel.exportAllCustomersCsv() },
                 )
                 HorizontalDivider()
                 ArrowPreference(
                     title = "مسح كافة البيانات",
-                    summary = "حذف جميع العملاء والسجلات والدفعات نهائياً",
                     onClick = { showClearDataDialog = true },
                 )
             }
@@ -436,7 +430,6 @@ fun SettingsScreen(
     OverlayDialog(
         show = showTestPhoneDialog,
         title = "رقم الإرسال الاختباري",
-        summary = "احفظ رقمك وجرّب إرسال القالب الحالي لـ (عليه) أو (له) قبل إرسال الحملات.",
         onDismissRequest = { showTestPhoneDialog = false },
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -488,7 +481,6 @@ fun SettingsScreen(
     OverlayDialog(
         show = showBackupExportDialog,
         title = "تصدير نسخة احتياطية كاملة",
-        summary = "تتضمن العملاء، طرفي الرصيد، سجل الحركات، سجل الأرقام، القوالب، المراسلات، وإعدادات البرنامج.",
         onDismissRequest = { showBackupExportDialog = false },
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -545,7 +537,6 @@ fun SettingsScreen(
     OverlayDialog(
         show = showClearDataDialog,
         title = "مسح قاعدة البيانات",
-        summary = "هل تريد حذف جميع العملاء والحركات وسجلات الإرسال نهائياً؟ تأكد من أخذ نسخة احتياطية أولاً.",
         onDismissRequest = { showClearDataDialog = false },
     ) {
         Row(

@@ -178,20 +178,10 @@ fun ImportScreen(
                             verticalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
                             Text(
-                                text = "اختيار ملف CSV أو Excel أو PDF",
+                                text = "اختيار ملف",
                                 style = RasidTypography.cardTitle,
                             )
-                            Text(
-                                text = "يدعم .csv و .xlsx و .xls وملفات PDF القابلة للقراءة",
-                                style = RasidTypography.caption,
-                                color = RasidSemanticColors.textSecondary(isDark),
-                            )
                         }
-                        StatusPill(
-                            text = "استيراد",
-                            textColor = RasidSemanticColors.primary(isDark),
-                            backgroundColor = RasidSemanticColors.primaryBg(isDark),
-                        )
                     }
                 }
             }
@@ -411,7 +401,6 @@ fun ImportScreen(
                                         checked = state.fillMissingPhones,
                                         onCheckedChange = viewModel::setFillMissingPhones,
                                         title = "استكمال أرقام الهواتف المفقودة (${state.duplicateWithPhoneFillCount})",
-                                        summary = "حفظ الرقم للعملاء المسجلين بدون هاتف",
                                     )
                                 }
                             }
@@ -422,7 +411,6 @@ fun ImportScreen(
                                         checked = state.updateExistingDuplicates,
                                         onCheckedChange = viewModel::setUpdateExistingDuplicates,
                                         title = "تحديث أرصدة العملاء المسجلين (${state.duplicateCount})",
-                                        summary = "تحديث الأرصدة مع تسجيل سجل التغيير عند تغير الهاتف",
                                     )
                                 }
                             }

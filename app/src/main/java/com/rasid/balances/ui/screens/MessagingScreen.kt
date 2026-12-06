@@ -561,7 +561,6 @@ fun MessagingScreen(
     OverlayDialog(
         show = showTestSendDialog,
         title = "إرسال رسالة تجريبية",
-        summary = "اختبر شكل القالب والعملة على رقم محدد قبل إرسال الحملة.",
         onDismissRequest = onDismissTestSendDialog,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -608,7 +607,6 @@ fun MessagingScreen(
     OverlayDialog(
         show = showPermissionsDialog,
         title = "إعداد أذونات الإرسال",
-        summary = "فعّل الظهور فوق التطبيقات، وإذا مُنعت إمكانية الوصول اختر من معلومات التطبيق ← (⋮) السماح بالإعدادات المقيدة.",
         onDismissRequest = { showPermissionsDialog = false },
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

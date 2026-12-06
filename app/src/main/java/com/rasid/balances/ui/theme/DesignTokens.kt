@@ -48,12 +48,12 @@ object RasidPalette {
  */
 object DesignTokens {
     val ScreenMargin = 16.dp
-    val SectionGap = 20.dp
+    val SectionGap = 24.dp
     val CardGap = 10.dp
     val CardPadding = 16.dp
     val ItemInnerGap = 10.dp
 
-    val CardRadius = 20.dp
+    val CardRadius = 18.dp
     val SubCardRadius = 14.dp
     val FieldRadius = 14.dp
     val SheetRadius = 22.dp
