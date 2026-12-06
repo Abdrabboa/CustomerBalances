@@ -138,20 +138,22 @@ fun CustomersScreen(
                 top = 8.dp,
                 bottom = 128.dp,
             ),
-            verticalArrangement = Arrangement.spacedBy(DesignTokens.CardGap),
+            verticalArrangement = Arrangement.spacedBy(0.dp),
         ) {
             if (stats.totalCount >= 5 && settings.isBackupReminderDue()) {
                 item(key = "backup_reminder") {
-                    BackupDueStrip(
-                        lastBackupAt = settings.lastBackupAt,
-                        isDark = isDark,
-                        onOpenBackup = onNavigateToBackup,
-                    )
+                    Column(modifier = Modifier.padding(bottom = 10.dp)) {
+                        BackupDueStrip(
+                            lastBackupAt = settings.lastBackupAt,
+                            isDark = isDark,
+                            onOpenBackup = onNavigateToBackup,
+                        )
+                    }
                 }
             }
 
             item(key = "search_filters") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(modifier = Modifier.padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -650,15 +652,12 @@ private fun CustomerRowCard(
     isOverdueAlert: Boolean,
     onClick: () -> Unit,
 ) {
-    AppCard(
-        isDark = isDark,
-        cornerRadius = DesignTokens.CardRadius,
-        onClick = onClick,
-    ) {
+    Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 13.dp),
+                .clickable(onClick = onClick)
+                .padding(horizontal = 4.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -731,6 +730,7 @@ private fun CustomerRowCard(
                 creditBalance = customer.creditBalance,
             )
         }
+        HorizontalDivider()
     }
 }
 
