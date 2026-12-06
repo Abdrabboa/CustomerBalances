@@ -140,34 +140,6 @@ fun CustomersScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(DesignTokens.CardGap),
         ) {
-            item(key = "summary") {
-                CustomersSummaryCard(
-                    stats = stats,
-                    currency = settings.defaultCurrency,
-                    isDark = isDark,
-                    onOpenDashboard = onOpenAnalytics,
-                    onOpenContactMatcher = onOpenContactMatcher,
-                )
-            }
-
-            if (stats.overdueCount > 0) {
-                item(key = "overdue_alert") {
-                    OverdueAlertBanner(
-                        stats = stats,
-                        currency = settings.defaultCurrency,
-                        threshold = settings.overdueAlertThreshold,
-                        isDark = isDark,
-                        isOverdueFilterActive = filter == CustomerFilterTab.OVERDUE,
-                        onToggleOverdueFilter = {
-                            viewModel.setCustomerFilter(
-                                if (filter == CustomerFilterTab.OVERDUE) CustomerFilterTab.ALL else CustomerFilterTab.OVERDUE,
-                            )
-                        },
-                        onOpenDashboard = onOpenAnalytics,
-                    )
-                }
-            }
-
             if (stats.totalCount >= 5 && settings.isBackupReminderDue()) {
                 item(key = "backup_reminder") {
                     BackupDueStrip(
@@ -1392,6 +1364,11 @@ fun CustomerEditorSheet(
     var notes by remember(editingCustomer?.id, show) { mutableStateOf(editingCustomer?.notes.orEmpty()) }
     var excluded by remember(editingCustomer?.id, show) { mutableStateOf(editingCustomer?.excludedFromBroadcast ?: false) }
 
+    var showMore by remember(editingCustomer?.id, show) {
+        mutableStateOf(
+            editingCustomer != null && (editingCustomer.arrearsAmount != 0.0 || editingCustomer.currentDebtAmount != 0.0 || editingCustomer.notes.isNotBlank() || editingCustomer.excludedFromBroadcast),
+        )
+    }
     var errorText by remember(editingCustomer?.id, show) { mutableStateOf<String?>(null) }
     var duplicateMatch by remember(editingCustomer?.id, show) { mutableStateOf<CustomerEntity?>(null) }
     var pendingContactUri by remember { mutableStateOf<Uri?>(null) }
@@ -1444,7 +1421,7 @@ fun CustomerEditorSheet(
 
     OverlayBottomSheet(
         show = show,
-        title = if (editingCustomer == null) "إضافة عميل" else "تعديل بيانات العميل",
+        title = if (editingCustomer == null) "عميل جديد" else "تعديل العميل",
         onDismissRequest = onDismiss,
     ) {
         Column(
@@ -1452,7 +1429,7 @@ fun CustomerEditorSheet(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             if (errorText != null) {
                 AppCard(isDark = isDark, containerColor = RasidSemanticColors.oweBg(isDark)) {
@@ -1515,7 +1492,7 @@ fun CustomerEditorSheet(
                 AppFormField(
                     value = debitAmount,
                     onValueChange = { debitAmount = it },
-                    label = "عليه للمتجر (مدين)",
+                    label = "عليه",
                     isDark = isDark,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.weight(1f),
@@ -1523,7 +1500,7 @@ fun CustomerEditorSheet(
                 AppFormField(
                     value = creditAmount,
                     onValueChange = { creditAmount = it },
-                    label = "له عند المتجر (دائن)",
+                    label = "له",
                     isDark = isDark,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.weight(1f),
@@ -1535,60 +1512,69 @@ fun CustomerEditorSheet(
             if (debNum > 0.004 && credNum > 0.004) {
                 val net = debNum - credNum
                 Text(
-                    text = "الصافي المحسوب: ${NormalizationUtils.formatAbsAmount(net)} ${NormalizationUtils.directionLabel(net)}",
+                    text = "${NormalizationUtils.formatAbsAmount(net)} ${NormalizationUtils.directionLabel(net)}",
                     style = RasidTypography.badge,
                     color = RasidSemanticColors.primary(isDark),
                 )
             }
 
-            Row(
+            TextButton(
+                text = if (showMore) "إخفاء الخيارات" else "المزيد",
+                onClick = { showMore = !showMore },
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                AppFormField(
-                    value = arrears,
-                    onValueChange = { arrears = it },
-                    label = "المتأخرات (اختياري)",
-                    isDark = isDark,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.weight(1f),
-                )
-                AppFormField(
-                    value = debt,
-                    onValueChange = { debt = it },
-                    label = "الذمة (اختياري)",
-                    isDark = isDark,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.weight(1f),
-                )
-            }
+            )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                AppFormField(
-                    value = currency,
-                    onValueChange = { currency = it },
-                    label = "العملة",
-                    isDark = isDark,
-                    modifier = Modifier.weight(1f),
-                )
-                AppFormField(
-                    value = notes,
-                    onValueChange = { notes = it },
-                    label = "ملاحظة (اختياري)",
-                    isDark = isDark,
-                    modifier = Modifier.weight(1.4f),
-                )
-            }
+            if (showMore) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    AppFormField(
+                        value = arrears,
+                        onValueChange = { arrears = it },
+                        label = "المتأخرات",
+                        isDark = isDark,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                    )
+                    AppFormField(
+                        value = debt,
+                        onValueChange = { debt = it },
+                        label = "الذمة",
+                        isDark = isDark,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
 
-            AppCard(isDark = isDark) {
-                SwitchPreference(
-                    checked = excluded,
-                    onCheckedChange = { excluded = it },
-                    title = "استثناء من مراسلة واتساب",
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    AppFormField(
+                        value = currency,
+                        onValueChange = { currency = it },
+                        label = "العملة",
+                        isDark = isDark,
+                        modifier = Modifier.weight(1f),
+                    )
+                    AppFormField(
+                        value = notes,
+                        onValueChange = { notes = it },
+                        label = "ملاحظة",
+                        isDark = isDark,
+                        modifier = Modifier.weight(1.4f),
+                    )
+                }
+
+                AppCard(isDark = isDark) {
+                    SwitchPreference(
+                        checked = excluded,
+                        onCheckedChange = { excluded = it },
+                        title = "استثناء من مراسلة واتساب",
+                    )
+                }
+
             }
 
             PrimaryActionButton(
