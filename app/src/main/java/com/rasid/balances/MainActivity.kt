@@ -45,6 +45,8 @@ import com.rasid.balances.ui.components.LiquidGlassFloatingNavBar
 import com.rasid.balances.ui.components.LiquidNavTab
 import com.rasid.balances.ui.screens.CustomersScreen
 import com.rasid.balances.ui.screens.HomeScreen
+import com.rasid.balances.ui.screens.CustomerEditorSheet
+import com.rasid.balances.ui.components.AnalyticsDashboardSheet
 import com.rasid.balances.ui.screens.ImportScreen
 import com.rasid.balances.ui.screens.MessagingScreen
 import com.rasid.balances.ui.screens.SettingsScreen
@@ -126,6 +128,7 @@ class MainActivity : ComponentActivity() {
             val stats by viewModel.customerStats.collectAsState()
             val contactMatchState by viewModel.contactMatchState.collectAsState()
             val floatingToast by viewModel.floatingToast.collectAsState()
+            val importBatches by viewModel.importBatches.collectAsState()
             val incomingCsvEvent by incomingCsvUriFlow.collectAsState()
             val isDark = isAppInDarkTheme(settings.themeMode)
 
@@ -205,7 +208,6 @@ class MainActivity : ComponentActivity() {
                                                     isDark = isDark,
                                                 ) {
                                                     showHeaderMoreMenu = false
-                                                    selectedTab = 1
                                                     showAnalyticsSheet = true
                                                 }
                                                 HeaderOverflowItem(
@@ -300,16 +302,19 @@ class MainActivity : ComponentActivity() {
                                 onNewCustomer = {
                                     editingCustomer = null
                                     showEditorSheet = true
-                                    selectedTab = 1
                                 },
                                 onOpenCustomers = { selectedTab = 1 },
-                                onOpenOverdue = { selectedTab = 1 },
+                                onOpenOverdue = {
+                                    viewModel.setCustomerFilter(CustomerFilterTab.OVERDUE)
+                                    selectedTab = 1
+                                },
+                                onOpenCustomer = { id ->
+                                    selectedTab = 1
+                                    viewModel.openCustomerDetail(id)
+                                },
                                 onImport = { selectedTab = 2 },
                                 onMessaging = { selectedTab = 3 },
-                                onAnalytics = {
-                                    selectedTab = 1
-                                    showAnalyticsSheet = true
-                                },
+                                onAnalytics = { showAnalyticsSheet = true },
                                 onMatchPhones = { triggerContactAutoMatch() },
                                 onArchived = {
                                     selectedTab = 1
@@ -363,6 +368,61 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                     }
+
+                    CustomerEditorSheet(
+                        show = showEditorSheet,
+                        editingCustomer = editingCustomer,
+                        defaultCurrency = settings.defaultCurrency,
+                        isDark = isDark,
+                        onToast = { msg, err -> viewModel.showToastMessage(msg, isError = err) },
+                        onDismiss = { showEditorSheet = false },
+                        onOpenExisting = { existing ->
+                            showEditorSheet = false
+                            selectedTab = 1
+                            viewModel.openCustomerDetail(existing.id)
+                        },
+                        onSave = { name, phone, debit, credit, arrears, debt, currency, notes, excluded, callback ->
+                            viewModel.saveCustomer(
+                                editingId = editingCustomer?.id,
+                                name = name,
+                                phone = phone,
+                                debitAmountStr = debit,
+                                creditAmountStr = credit,
+                                arrearsStr = arrears,
+                                debtStr = debt,
+                                currency = currency,
+                                notes = notes,
+                                excluded = excluded,
+                                onResult = callback,
+                            )
+                        },
+                    )
+
+                    AnalyticsDashboardSheet(
+                        show = showAnalyticsSheet,
+                        stats = stats,
+                        currency = settings.defaultCurrency,
+                        overdueThreshold = settings.overdueAlertThreshold,
+                        importBatches = importBatches,
+                        isDark = isDark,
+                        onDismiss = { showAnalyticsSheet = false },
+                        onSelectCustomer = {
+                            showAnalyticsSheet = false
+                            selectedTab = 1
+                            viewModel.openCustomerDetail(it.id)
+                        },
+                        onQuickWhatsApp = { viewModel.openSingleWhatsAppChat(it) },
+                        onOpenContactMatcher = { triggerContactAutoMatch() },
+                        onOpenOverdueFilter = {
+                            showAnalyticsSheet = false
+                            viewModel.setCustomerFilter(CustomerFilterTab.OVERDUE)
+                            selectedTab = 1
+                        },
+                        onNavigateToImports = {
+                            showAnalyticsSheet = false
+                            selectedTab = 2
+                        },
+                    )
 
                     // Automatic Contacts Phone Matcher Sheet
                     ContactMatchSheet(

@@ -282,34 +282,6 @@ fun CustomersScreen(
         )
     }
 
-    CustomerEditorSheet(
-        show = showEditorSheet,
-        editingCustomer = editingCustomer,
-        defaultCurrency = settings.defaultCurrency,
-        isDark = isDark,
-        onToast = { msg, err -> viewModel.showToastMessage(msg, isError = err) },
-        onDismiss = onDismissEditor,
-        onOpenExisting = { existing ->
-            onDismissEditor()
-            viewModel.openCustomerDetail(existing.id)
-        },
-        onSave = { name, phone, debit, credit, arrears, debt, currency, notes, excluded, callback ->
-            viewModel.saveCustomer(
-                editingId = editingCustomer?.id,
-                name = name,
-                phone = phone,
-                debitAmountStr = debit,
-                creditAmountStr = credit,
-                arrearsStr = arrears,
-                debtStr = debt,
-                currency = currency,
-                notes = notes,
-                excluded = excluded,
-                onResult = callback,
-            )
-        },
-    )
-
     lastAdjustTarget?.let { target ->
         BalanceAdjustDialog(
             show = adjustTarget != null,
@@ -322,21 +294,6 @@ fun CustomersScreen(
             },
         )
     }
-
-    AnalyticsDashboardSheet(
-        show = showAnalyticsSheet,
-        stats = stats,
-        currency = settings.defaultCurrency,
-        overdueThreshold = settings.overdueAlertThreshold,
-        importBatches = importBatches,
-        isDark = isDark,
-        onDismiss = onDismissAnalytics,
-        onSelectCustomer = { viewModel.openCustomerDetail(it.id) },
-        onQuickWhatsApp = { viewModel.openSingleWhatsAppChat(it) },
-        onOpenContactMatcher = onOpenContactMatcher,
-        onOpenOverdueFilter = { viewModel.setCustomerFilter(CustomerFilterTab.OVERDUE) },
-        onNavigateToImports = onNavigateToImport,
-    )
 
     // Controlled Safe Delete Confirmation Dialog
     OverlayDialog(

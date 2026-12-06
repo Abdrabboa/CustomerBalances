@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,6 +49,7 @@ fun HomeScreen(
     onNewCustomer: () -> Unit,
     onOpenCustomers: () -> Unit,
     onOpenOverdue: () -> Unit,
+    onOpenCustomer: (Long) -> Unit,
     onImport: () -> Unit,
     onMessaging: () -> Unit,
     onAnalytics: () -> Unit,
@@ -56,6 +58,13 @@ fun HomeScreen(
     onSettings: () -> Unit,
 ) {
     val stats by viewModel.customerStats.collectAsState()
+    val allCustomers by viewModel.allCustomers.collectAsState()
+    val topOwing = remember(allCustomers) {
+        allCustomers.filter { !it.isArchived && it.balance > 0.004 }.sortedByDescending { it.balance }.take(5)
+    }
+    val topOwed = remember(allCustomers) {
+        allCustomers.filter { !it.isArchived && it.balance < -0.004 }.sortedBy { it.balance }.take(3)
+    }
     val settings by viewModel.settings.collectAsState()
     val currency = settings.defaultCurrency
     val primary = RasidSemanticColors.primary(isDark)
@@ -88,7 +97,7 @@ fun HomeScreen(
                 .clip(RoundedCornerShape(26.dp))
                 .background(
                     Brush.linearGradient(
-                        listOf(primary, primary.copy(alpha = 0.72f)),
+                        listOf(Color(0xFF2A2E35), Color(0xFF3A404A)),
                     ),
                 )
                 .padding(20.dp),
@@ -168,26 +177,63 @@ fun HomeScreen(
             }
         }
 
+        // Top balances
+        if (topOwing.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.CardGap)) {
+                SectionTitle("أعلى الأرصدة عليهم", isDark)
+                topOwing.forEach { c ->
+                    BalanceRow(c.name, "${NormalizationUtils.formatAbsAmount(c.balance)} ${c.currency}", oweColor, isDark) { onOpenCustomer(c.id) }
+                }
+            }
+        }
+        if (topOwed.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.CardGap)) {
+                SectionTitle("أعلى الأرصدة لهم", isDark)
+                topOwed.forEach { c ->
+                    BalanceRow(c.name, "${NormalizationUtils.formatAbsAmount(c.balance)} ${c.currency}", owedColor, isDark) { onOpenCustomer(c.id) }
+                }
+            }
+        }
+
         // Quick actions
         Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.CardGap)) {
             SectionTitle("إجراءات سريعة", isDark)
             Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.CardGap)) {
                 ActionTile(Modifier.weight(1f), "عميل جديد", AppIcons.Plus, primary, isDark, onNewCustomer)
-                ActionTile(Modifier.weight(1f), "استيراد ملف", AppIcons.Upload, primary, isDark, onImport)
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.CardGap)) {
-                ActionTile(Modifier.weight(1f), "إرسال رسائل", AppIcons.Send, RasidSemanticColors.owedToText(isDark), isDark, onMessaging)
                 ActionTile(Modifier.weight(1f), "الإحصائيات", AppIcons.TrendingUp, primary, isDark, onAnalytics)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.CardGap)) {
-                ActionTile(Modifier.weight(1f), "العملاء", AppIcons.Users, primary, isDark, onOpenCustomers)
+                ActionTile(Modifier.weight(1f), "استيراد ملف", AppIcons.Upload, primary, isDark, onImport)
+                ActionTile(Modifier.weight(1f), "إرسال رسائل", AppIcons.Send, primary, isDark, onMessaging)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.CardGap)) {
+                ActionTile(Modifier.weight(1f), "مطابقة الأرقام", AppIcons.Contacts, primary, isDark, onMatchPhones)
                 ActionTile(Modifier.weight(1f), "المؤرشفون (${stats.archivedCount})", AppIcons.Archive, RasidSemanticColors.textSecondary(isDark), isDark, onArchived)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.CardGap)) {
+                ActionTile(Modifier.weight(1f), "كل العملاء", AppIcons.Users, primary, isDark, onOpenCustomers)
                 ActionTile(Modifier.weight(1f), "الإعدادات", AppIcons.SlidersHorizontal, RasidSemanticColors.textSecondary(isDark), isDark, onSettings)
-                Spacer(Modifier.weight(1f))
             }
         }
+    }
+}
+
+@Composable
+private fun BalanceRow(name: String, amount: String, tint: Color, isDark: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(DesignTokens.SubCardRadius)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(RasidSemanticColors.cardSurface(isDark))
+            .border(BorderStroke(0.8.dp, RasidSemanticColors.border(isDark)), shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(text = name, fontSize = 14.sp, color = RasidSemanticColors.textPrimary(isDark), maxLines = 1, modifier = Modifier.weight(1f))
+        Text(text = amount, fontSize = 14.sp, color = tint, fontWeight = FontWeight.Bold)
     }
 }
 
