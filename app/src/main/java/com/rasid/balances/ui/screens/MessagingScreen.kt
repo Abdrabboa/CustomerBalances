@@ -185,6 +185,16 @@ fun MessagingScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(DesignTokens.CardGap),
         ) {
+            item(key = "msg_hero") {
+                com.rasid.balances.ui.components.HeroCard(
+                    label = "جاهزون للإرسال",
+                    value = "$selectedReadyCount / ${eligibleCustomers.size}",
+                    sub = "المحددون من المؤهلين للمراسلة",
+                    pill = if (hasAccessibility && hasOverlay) "تلقائي جاهز" else "بحاجة أذونات",
+                    progress = if (eligibleCustomers.isEmpty()) 0f else selectedReadyCount.toFloat() / eligibleCustomers.size,
+                )
+            }
+
             if (automation.isRunning || automation.statusText.isNotEmpty()) {
                 item(key = "live_campaign") {
                     AppCard(isDark = isDark) {

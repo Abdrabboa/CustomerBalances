@@ -71,7 +71,8 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
-import top.yukonga.miuix.kmp.preference.ArrowPreference
+import com.rasid.balances.ui.components.ArrowPreference
+import com.rasid.balances.ui.components.HeroCard
 import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import java.text.SimpleDateFormat
@@ -160,28 +161,41 @@ fun SettingsScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(DesignTokens.CardGap),
     ) {
+        item(key = "hero") {
+            HeroCard(
+                label = "الإعدادات",
+                value = settings.companyName.ifEmpty { "نشاطك" },
+                sub = "${settings.defaultCurrency} • ${templates.size} قوالب",
+                pill = if (settings.defaultCountryCode.isEmpty()) null else "+${settings.defaultCountryCode}",
+            )
+        }
+
         item(key = "sec_business") {
             SmallTitle(text = "بيانات النشاط والتنبيهات", insideMargin = PaddingValues(horizontal = 6.dp, vertical = 6.dp))
             AppCard(isDark = isDark) {
                 ArrowPreference(
+                    isDark = isDark,
                     title = "اسم الشركة",
                     summary = settings.companyName.ifEmpty { "غير محدد (اضغط للإدخال)" },
                     onClick = { showCompanyDialog = true },
                 )
                 HorizontalDivider()
                 ArrowPreference(
+                    isDark = isDark,
                     title = "العملة الافتراضية",
                     summary = settings.defaultCurrency,
                     onClick = { showCurrencyDialog = true },
                 )
                 HorizontalDivider()
                 ArrowPreference(
+                    isDark = isDark,
                     title = "رمز الدولة الافتراضي",
                     summary = if (settings.defaultCountryCode.isEmpty()) "بدون" else "+${settings.defaultCountryCode}",
                     onClick = { showCountryCodeDialog = true },
                 )
                 HorizontalDivider()
                 ArrowPreference(
+                    isDark = isDark,
                     title = "حد تنبيه الديون المرتفعة",
                     summary = if (settings.overdueAlertThreshold > 0.004) {
                         "${NormalizationUtils.formatAbsAmount(settings.overdueAlertThreshold)} ${settings.defaultCurrency}"
@@ -197,6 +211,7 @@ fun SettingsScreen(
             SmallTitle(text = "القوالب وواتساب الافتراضي", insideMargin = PaddingValues(horizontal = 6.dp, vertical = 6.dp))
             AppCard(isDark = isDark) {
                 ArrowPreference(
+                    isDark = isDark,
                     title = "إدارة قوالب الرسائل",
                     summary = "${templates.size} قوالب محفوظة (عليه / له / مشترك)",
                     onClick = onOpenTemplatesSheet,
@@ -230,6 +245,7 @@ fun SettingsScreen(
                 HorizontalDivider()
 
                 ArrowPreference(
+                    isDark = isDark,
                     title = "إرسال اختباري إلى رقم مخصص",
                     summary = settings.testWhatsAppPhone.ifEmpty { "حدد رقماً لتجربة القالب قبل المراسلة" },
                     onClick = { showTestPhoneDialog = true },
@@ -266,6 +282,7 @@ fun SettingsScreen(
                 }
 
                 ArrowPreference(
+                    isDark = isDark,
                     title = "تصدير نسخة احتياطية كاملة",
                     summary = "$backupMeta • تشمل العملاء والحركات والسجلات مع خيار التشفير",
                     onClick = { showBackupExportDialog = true },
@@ -273,12 +290,14 @@ fun SettingsScreen(
                 HorizontalDivider()
 
                 ArrowPreference(
+                    isDark = isDark,
                     title = "استعادة نسخة احتياطية سابقة",
                     onClick = { openBackupForRestoreLauncher.launch(arrayOf("*/*")) },
                 )
                 HorizontalDivider()
 
                 ArrowPreference(
+                    isDark = isDark,
                     title = "اختبار سلامة نسخة احتياطية",
                     onClick = { openBackupForVerifyLauncher.launch(arrayOf("*/*")) },
                 )
@@ -299,11 +318,13 @@ fun SettingsScreen(
             SmallTitle(text = "الأذونات", insideMargin = PaddingValues(horizontal = 6.dp, vertical = 6.dp))
             AppCard(isDark = isDark) {
                 ArrowPreference(
+                    isDark = isDark,
                     title = "السماح بالإعدادات المقيدة",
                     onClick = { PermissionHelper.openAppDetailsSettings(context) },
                 )
                 HorizontalDivider()
                 ArrowPreference(
+                    isDark = isDark,
                     title = "خدمة إمكانية الوصول",
                     summary = if (hasAccessibility) "مفعّلة (إرسال تلقائي بالكامل)" else "مطلوبة للضغط التلقائي على زر الإرسال",
                     endActions = {
@@ -317,6 +338,7 @@ fun SettingsScreen(
                 )
                 HorizontalDivider()
                 ArrowPreference(
+                    isDark = isDark,
                     title = "الظهور فوق التطبيقات",
                     summary = if (hasOverlay) "مفعّل" else "مطلوب للنافذة العائمة",
                     endActions = {
@@ -344,6 +366,7 @@ fun SettingsScreen(
                 )
                 HorizontalDivider()
                 ArrowPreference(
+                    isDark = isDark,
                     title = "مطابقة أرقام العملاء من جهات الاتصال",
                     summary = if (stats.missingPhoneCount > 0) {
                         "${stats.missingPhoneCount} عميل بدون رقم هاتف"
@@ -354,11 +377,13 @@ fun SettingsScreen(
                 )
                 HorizontalDivider()
                 ArrowPreference(
+                    isDark = isDark,
                     title = "تصدير جدول CSV مبسط",
                     onClick = { viewModel.exportAllCustomersCsv() },
                 )
                 HorizontalDivider()
                 ArrowPreference(
+                    isDark = isDark,
                     title = "مسح كافة البيانات",
                     onClick = { showClearDataDialog = true },
                 )

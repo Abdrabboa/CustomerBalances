@@ -134,6 +134,15 @@ fun ImportScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(DesignTokens.CardGap),
         ) {
+            item(key = "import_hero") {
+                com.rasid.balances.ui.components.HeroCard(
+                    label = "استيراد الأرصدة",
+                    value = "${importBatches.size} عملية",
+                    sub = "آخر العمليات في الأسفل",
+                    pill = "CSV • Excel • PDF",
+                )
+            }
+
             item(key = "import_sources") {
                 AppCard(
                     isDark = isDark,
