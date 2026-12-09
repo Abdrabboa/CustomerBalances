@@ -780,9 +780,16 @@ object CsvParser {
         val hasDualSides = (debitAmountIndex >= 0 && creditAmountIndex >= 0) &&
             (abs(debitVal ?: 0.0) > 0.004 && abs(creditVal ?: 0.0) > 0.004)
 
+        val netFromSides = if (debitVal != null || creditVal != null) {
+            abs(debitVal ?: 0.0) - abs(creditVal ?: 0.0)
+        } else null
+
         var balance = when {
+            explicitBalance != null && !hasDualSides && typeIndex < 0 &&
+                netFromSides != null && explicitBalance > 0.004 && netFromSides < -0.004 &&
+                abs(explicitBalance - abs(netFromSides)) < 0.01 -> netFromSides
             explicitBalance != null && !hasDualSides -> explicitBalance
-            debitVal != null || creditVal != null -> abs(debitVal ?: 0.0) - abs(creditVal ?: 0.0)
+            netFromSides != null -> netFromSides
             else -> arrears + debt
         }
 
@@ -826,9 +833,11 @@ object CsvParser {
             norm == "الرصيد الحالي" || norm == "الرصيد" || norm == "المبلغ" ||
             norm == "الاجمالي" || norm == "المجموع" || norm == "الاجمالي العام" ||
             norm == "الاجمالي الكلي" || norm == "المجموع الكلي" ||
+            norm == "الرصيد الاجمالي" || norm.startsWith("الرصيد الاجمالي") ||
             norm == "المتاخرات الماليه" || norm == "الذمه الماليه" ||
             norm == "total" || norm == "grand total" || norm == "subtotal" ||
-            norm.startsWith("اجمالي ال") || norm.startsWith("مجموع ال") ||
+            norm.startsWith("اجمالي ال") || norm.startsWith("اجمالي المبالغ") ||
+            norm.startsWith("مجموع ال") ||
             name.startsWith("القائم بالطباعة")
     }
 
@@ -904,7 +913,9 @@ object CsvParser {
             when {
                 h == "م" || h == "#" || h == "ت" || h == "no" || h == "no." || h == "sr" ||
                     h == "s/n" || h == "seq" || h == "رمز" || h == "الرمز" ||
-                    h.contains("حساب") && !h.contains("اسم") || h.contains("فاتور") ||
+                    (h.contains("حساب") && !h.contains("اسم") && !h.contains("نوع") &&
+                        !h.contains("حاله") && !h.contains("رصيد") && !h.contains("مبلغ")) ||
+                    h.contains("فاتور") ||
                     h.contains("تسلسل") || h.contains("مسلسل") || h.contains("قيد") ||
                     h.contains("مرجع") || h == "كود" || h.startsWith("كود ") ||
                     h == "المعرف" || h == "id" || h == "code" || h == "acct" || h == "account" -> {
@@ -1074,9 +1085,15 @@ object CsvParser {
         }
         val filteredAmountCols = numericCols.filter { colIdx ->
             val nums = parsedNumsByCol[colIdx].orEmpty()
-            val isSerialSeq = nums.size >= 3 &&
+            val intSeq = sampleRows.mapNotNull { r ->
+                r.getOrNull(colIdx)?.trim()?.takeIf { it.isNotEmpty() && it.all(Char::isDigit) }?.toIntOrNull()
+            }
+            val isSerialSeq = (nums.size >= 3 &&
                 nums.zipWithNext().all { (a, b) -> abs((b - a) - 1.0) < 0.001 } &&
-                nums.all { it >= 1.0 && it <= 1000.0 && it == kotlin.math.floor(it) }
+                nums.all { it >= 1.0 && it <= 1000.0 && it == kotlin.math.floor(it) }) ||
+                (intSeq.size >= 3 &&
+                    intSeq.zipWithNext().all { (a, b) -> b - a == 1 } &&
+                    intSeq.all { it in 1..1000 })
             if (isSerialSeq) {
                 reservedCols.add(colIdx)
                 false

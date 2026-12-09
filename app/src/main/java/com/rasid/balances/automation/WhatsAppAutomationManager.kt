@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 data class QueuedRecipient(
@@ -32,16 +33,19 @@ data class QueuedRecipient(
 
 enum class StepOutcome {
     SENT,
+    NOT_ON_WHATSAPP,
+    INVALID_PHONE,
+    OFFLINE_PAUSED,
     FAILED,
     SKIPPED,
     CANCELLED,
 }
 
 /**
- * Orchestrates sequential WhatsApp dispatch in two modes:
- * - FULL_AUTO: AccessibilityService clicks Send and advances automatically.
- * - FLOATING_ASSIST: Requires only Display Over Other Apps; opens each chat pre-filled
- *   and advances on 1 tap of the floating "تم الإرسال ← التالي" button.
+ * Orchestrates sequential campaigns across:
+ * - FULL_AUTO (WhatsApp Accessibility + optional SMS fallback for non-WhatsApp numbers)
+ * - FLOATING_ASSIST (WhatsApp + 1-tap Next floating overlay)
+ * - SMS_DIRECT (Silent multi-part background SMS via selected SIM card with live progress & report)
  */
 object WhatsAppAutomationManager {
 
@@ -53,6 +57,7 @@ object WhatsAppAutomationManager {
     private var campaignJob: Job? = null
     private var activeAttemptId: Long = 0L
     private var stepSignal: CompletableDeferred<StepOutcome>? = null
+    private var lastQueue: List<QueuedRecipient> = emptyList()
 
     @Volatile
     private var pausedFlag: Boolean = false
@@ -80,8 +85,12 @@ object WhatsAppAutomationManager {
         mode: AutomationMode,
     ): Boolean {
         val appContext = context.applicationContext
-        val waPackage = PermissionHelper.resolveWhatsAppPackage(appContext, settings.whatsAppAppMode)
-            ?: return false
+        val waPackage = if (mode != AutomationMode.SMS_DIRECT) {
+            PermissionHelper.resolveWhatsAppPackage(appContext, settings.whatsAppAppMode) ?: return false
+        } else {
+            if (!PermissionHelper.hasSendSmsPermission(appContext)) return false
+            "sms"
+        }
 
         val queue = recipients.mapNotNull { customer ->
             val digits = NormalizationUtils.normalizePhone(
@@ -103,20 +112,209 @@ object WhatsAppAutomationManager {
         }
         if (queue.isEmpty()) return false
 
+        launchPreparedQueue(appContext, queue, waPackage, settings, mode)
+        return true
+    }
+
+    fun retryFailedFromLastCampaign(
+        context: Context,
+        settings: AppSettings,
+    ): Boolean {
+        val appContext = context.applicationContext
+        val failedIds = _snapshot.value.reportItems.filter { !it.success }.map { it.customerId }.toSet()
+        val retryQueue = lastQueue.filter { it.customer.id in failedIds }
+        if (retryQueue.isEmpty()) return false
+        val mode = _snapshot.value.mode
+        val waPackage = if (mode != AutomationMode.SMS_DIRECT) {
+            PermissionHelper.resolveWhatsAppPackage(appContext, settings.whatsAppAppMode) ?: return false
+        } else {
+            if (!PermissionHelper.hasSendSmsPermission(appContext)) return false
+            "sms"
+        }
+        launchPreparedQueue(appContext, retryQueue, waPackage, settings, mode)
+        return true
+    }
+
+    private fun launchPreparedQueue(
+        appContext: Context,
+        queue: List<QueuedRecipient>,
+        waPackage: String,
+        settings: AppSettings,
+        mode: AutomationMode,
+    ) {
+        lastQueue = queue
         campaignJob?.cancel()
         pausedFlag = false
         stoppedFlag = false
         activeAttemptId = 0L
 
-        startOverlayService(appContext)
+        if (mode == AutomationMode.SMS_DIRECT) {
+            startSmsService(appContext)
+        } else {
+            stopSmsService(appContext)
+            if (PermissionHelper.canDrawOverlays(appContext)) {
+                startOverlayService(appContext)
+            }
+        }
 
         campaignJob = scope.launch {
-            runCampaignLoop(appContext, queue, waPackage, settings, mode)
+            if (mode == AutomationMode.SMS_DIRECT) {
+                runSmsCampaignLoop(appContext, queue, settings)
+            } else {
+                runWhatsAppCampaignLoop(appContext, queue, waPackage, settings, mode)
+            }
         }
-        return true
     }
 
-    private suspend fun runCampaignLoop(
+    private suspend fun runSmsCampaignLoop(
+        context: Context,
+        queue: List<QueuedRecipient>,
+        settings: AppSettings,
+    ) {
+        val repo = RasidApplication.instance.customerRepository
+        val simLabel = DirectSmsSender.resolveActiveSimLabel(context, settings.preferredSmsSubscriptionId)
+        val startedAt = System.currentTimeMillis()
+        var smsSentCount = 0
+        var failedCount = 0
+        val reports = mutableListOf<CampaignItemReport>()
+
+        _snapshot.value = AutomationSnapshot(
+            mode = AutomationMode.SMS_DIRECT,
+            phase = AutomationPhase.SMS_SENDING,
+            isRunning = true,
+            totalCount = queue.size,
+            activeSimLabel = simLabel,
+            campaignStartedAt = startedAt,
+            targetPackage = "sms",
+            statusText = "جاري بدء الإرسال المباشر عبر SMS...",
+        )
+
+        for ((index, item) in queue.withIndex()) {
+            waitWhilePaused()
+            if (stoppedFlag) break
+
+            val phoneFormatted = "+${item.cleanWhatsAppDigits}"
+            _snapshot.update {
+                it.copy(
+                    phase = AutomationPhase.SMS_SENDING,
+                    currentIndex = index + 1,
+                    currentCustomerName = item.customer.name,
+                    currentPhone = phoneFormatted,
+                    currentMessagePreview = item.renderedMessage,
+                    activeSimLabel = simLabel,
+                    statusText = "جاري إرسال SMS إلى ${item.customer.name}...",
+                    lastError = null,
+                )
+            }
+
+            val smsResult = withContext(Dispatchers.IO) {
+                DirectSmsSender.sendDirectSms(
+                    context = context,
+                    phone = phoneFormatted,
+                    message = item.renderedMessage,
+                    preferredSubscriptionId = settings.preferredSmsSubscriptionId,
+                )
+            }
+
+            if (stoppedFlag) break
+
+            val reportItem: CampaignItemReport
+            if (smsResult.success) {
+                smsSentCount++
+                val detail = "أُرسل عبر ${smsResult.simLabel} (${smsResult.partsCount} جزء)"
+                repo.recordSendAttempt(
+                    customerId = item.customer.id,
+                    customerName = item.customer.name,
+                    phone = phoneFormatted,
+                    renderedMessage = item.renderedMessage,
+                    status = "SMS_SENT",
+                    errorReason = detail,
+                )
+                reportItem = CampaignItemReport(
+                    customerId = item.customer.id,
+                    customerName = item.customer.name,
+                    phone = phoneFormatted,
+                    channel = "SMS",
+                    success = true,
+                    partsCount = smsResult.partsCount,
+                    detail = detail,
+                )
+                reports.add(reportItem)
+                _snapshot.update {
+                    it.copy(
+                        smsSentCount = smsSentCount,
+                        statusText = "تم إرسال SMS بنجاح ($detail)",
+                        reportItems = reports.toList(),
+                    )
+                }
+            } else {
+                failedCount++
+                val err = smsResult.errorMessage ?: "تعذر إرسال SMS"
+                repo.recordSendAttempt(
+                    customerId = item.customer.id,
+                    customerName = item.customer.name,
+                    phone = phoneFormatted,
+                    renderedMessage = item.renderedMessage,
+                    status = "FAILED",
+                    errorReason = "SMS (${smsResult.simLabel}): $err",
+                )
+                reportItem = CampaignItemReport(
+                    customerId = item.customer.id,
+                    customerName = item.customer.name,
+                    phone = phoneFormatted,
+                    channel = "SMS",
+                    success = false,
+                    partsCount = smsResult.partsCount,
+                    detail = err,
+                )
+                reports.add(reportItem)
+                _snapshot.update {
+                    it.copy(
+                        failedCount = failedCount,
+                        statusText = err,
+                        lastError = err,
+                        reportItems = reports.toList(),
+                    )
+                }
+            }
+
+            if (index < queue.lastIndex && !stoppedFlag) {
+                // Short safe pacing between direct SMS carrier submissions
+                val delaySec = settings.delayBetweenMessagesSec.coerceIn(1, 5)
+                for (sec in delaySec downTo 1) {
+                    waitWhilePaused()
+                    if (stoppedFlag) break
+                    _snapshot.update {
+                        it.copy(
+                            phase = AutomationPhase.COUNTDOWN_NEXT,
+                            countdownSeconds = sec,
+                            statusText = "الانتقال للعميل التالي خلال $sec ث...",
+                        )
+                    }
+                    delay(1000L)
+                }
+            }
+        }
+
+        val finalPhase = if (stoppedFlag) AutomationPhase.STOPPED else AutomationPhase.COMPLETED
+        _snapshot.update {
+            it.copy(
+                phase = finalPhase,
+                isRunning = false,
+                isPaused = false,
+                countdownSeconds = 0,
+                statusText = if (stoppedFlag) {
+                    "تم إيقاف حملة SMS (تم الإرسال: $smsSentCount | فشل: $failedCount)"
+                } else {
+                    "اكتملت حملة SMS المباشرة (ناجح: $smsSentCount | فشل: $failedCount)"
+                },
+                reportItems = reports.toList(),
+            )
+        }
+        stopSmsService(context)
+    }
+
+    private suspend fun runWhatsAppCampaignLoop(
         context: Context,
         queue: List<QueuedRecipient>,
         waPackage: String,
@@ -124,26 +322,49 @@ object WhatsAppAutomationManager {
         mode: AutomationMode,
     ) {
         val repo = RasidApplication.instance.customerRepository
+        val simLabel = DirectSmsSender.resolveActiveSimLabel(context, settings.preferredSmsSubscriptionId)
+        val startedAt = System.currentTimeMillis()
         var sentCount = 0
+        var smsSentCount = 0
         var failedCount = 0
         var skippedCount = 0
+        val reports = mutableListOf<CampaignItemReport>()
 
         _snapshot.value = AutomationSnapshot(
             mode = mode,
             phase = AutomationPhase.LAUNCHING_WHATSAPP,
             isRunning = true,
             totalCount = queue.size,
+            activeSimLabel = simLabel,
+            campaignStartedAt = startedAt,
             targetPackage = waPackage,
             statusText = "بدء حملة الإرسال...",
         )
 
-        for ((index, item) in queue.withIndex()) {
+        var index = 0
+        while (index < queue.size && !stoppedFlag) {
             waitWhilePaused()
             if (stoppedFlag) break
 
+            if (!PermissionHelper.hasInternetConnection(context)) {
+                pausedFlag = true
+                _snapshot.update {
+                    it.copy(
+                        isPaused = true,
+                        phase = AutomationPhase.PAUSED,
+                        lastError = "لا يوجد اتصال بالإنترنت",
+                        statusText = "لا يوجد اتصال بالإنترنت — أُوقفت الحملة مؤقتاً؛ استئنف بعد عودة الاتصال",
+                    )
+                }
+                waitWhilePaused()
+                continue
+            }
+
+            val item = queue[index]
             val attemptId = ++activeAttemptId
             val deferred = CompletableDeferred<StepOutcome>()
             stepSignal = deferred
+            val phoneFormatted = "+${item.cleanWhatsAppDigits}"
 
             _snapshot.update {
                 it.copy(
@@ -151,7 +372,8 @@ object WhatsAppAutomationManager {
                     phase = AutomationPhase.LAUNCHING_WHATSAPP,
                     currentIndex = index + 1,
                     currentCustomerName = item.customer.name,
-                    currentPhone = "+${item.cleanWhatsAppDigits}",
+                    currentPhone = phoneFormatted,
+                    currentMessagePreview = item.renderedMessage,
                     statusText = "جاري فتح محادثة واتساب...",
                     countdownSeconds = 0,
                     lastError = null,
@@ -161,18 +383,21 @@ object WhatsAppAutomationManager {
             val launched = launchWhatsAppChat(context, waPackage, item.cleanWhatsAppDigits, item.renderedMessage)
             if (!launched) {
                 failedCount++
+                val err = "تعذر فتح تطبيق واتساب"
                 repo.recordSendAttempt(
                     customerId = item.customer.id,
                     customerName = item.customer.name,
-                    phone = "+${item.cleanWhatsAppDigits}",
+                    phone = phoneFormatted,
                     renderedMessage = item.renderedMessage,
                     status = "FAILED",
-                    errorReason = "تعذر فتح تطبيق واتساب",
+                    errorReason = err,
                 )
+                reports.add(CampaignItemReport(item.customer.id, item.customer.name, phoneFormatted, "واتساب", false, detail = err))
                 _snapshot.update {
-                    it.copy(failedCount = failedCount, statusText = "تعذر فتح واتساب لهذا الرقم")
+                    it.copy(failedCount = failedCount, statusText = err, reportItems = reports.toList())
                 }
                 delay(1200L)
+                index++
                 continue
             }
 
@@ -205,7 +430,6 @@ object WhatsAppAutomationManager {
                     if (deferred.isCompleted) deferred.await() else null
                 }
             } else {
-                // Floating Assist mode: wait for user tap on floating "تم الإرسال ← التالي" button
                 _snapshot.update {
                     it.copy(
                         phase = AutomationPhase.WAITING_USER_NEXT,
@@ -221,18 +445,124 @@ object WhatsAppAutomationManager {
 
             if (stoppedFlag) break
 
+            if (outcome == StepOutcome.OFFLINE_PAUSED) {
+                pausedFlag = true
+                _snapshot.update {
+                    it.copy(
+                        isPaused = true,
+                        phase = AutomationPhase.PAUSED,
+                        lastError = "لا يوجد اتصال بالإنترنت",
+                        statusText = "انقطع الإنترنت — أُوقفت الحملة مؤقتاً؛ استئنف بعد عودة الاتصال",
+                    )
+                }
+                waitWhilePaused()
+                continue
+            }
+
             when (outcome) {
                 StepOutcome.SENT -> {
                     sentCount++
                     repo.recordSendAttempt(
                         customerId = item.customer.id,
                         customerName = item.customer.name,
-                        phone = "+${item.cleanWhatsAppDigits}",
+                        phone = phoneFormatted,
                         renderedMessage = item.renderedMessage,
                         status = "SENT",
                     )
+                    reports.add(CampaignItemReport(item.customer.id, item.customer.name, phoneFormatted, "واتساب", true, detail = "أُرسل عبر واتساب"))
                     _snapshot.update {
-                        it.copy(sentCount = sentCount, statusText = "تم الإرسال بنجاح")
+                        it.copy(sentCount = sentCount, statusText = "تم الإرسال بنجاح", reportItems = reports.toList())
+                    }
+                }
+                StepOutcome.INVALID_PHONE -> {
+                    failedCount++
+                    val err = _snapshot.value.lastError ?: "رقم الهاتف غير صالح — تحقق من طول الرقم"
+                    repo.recordSendAttempt(
+                        customerId = item.customer.id,
+                        customerName = item.customer.name,
+                        phone = phoneFormatted,
+                        renderedMessage = item.renderedMessage,
+                        status = "FAILED",
+                        errorReason = err,
+                    )
+                    reports.add(CampaignItemReport(item.customer.id, item.customer.name, phoneFormatted, "واتساب", false, detail = err))
+                    _snapshot.update {
+                        it.copy(failedCount = failedCount, statusText = err, reportItems = reports.toList())
+                    }
+                }
+                StepOutcome.NOT_ON_WHATSAPP -> {
+                    if (settings.smsFallbackWhenNotOnWhatsApp) {
+                        _snapshot.update {
+                            it.copy(statusText = "الرقم ليس في واتساب — جاري إرسال SMS تلقائياً...")
+                        }
+                        val smsResult = withContext(Dispatchers.IO) {
+                            DirectSmsSender.sendDirectSms(
+                                context = context,
+                                phone = phoneFormatted,
+                                message = item.renderedMessage,
+                                preferredSubscriptionId = settings.preferredSmsSubscriptionId,
+                            )
+                        }
+                        if (smsResult.success) {
+                            smsSentCount++
+                            val detail = "غير مسجل في واتساب • أُرسل SMS (${smsResult.simLabel} • ${smsResult.partsCount} جزء)"
+                            repo.recordSendAttempt(
+                                customerId = item.customer.id,
+                                customerName = item.customer.name,
+                                phone = phoneFormatted,
+                                renderedMessage = item.renderedMessage,
+                                status = "SMS_SENT",
+                                errorReason = detail,
+                            )
+                            reports.add(
+                                CampaignItemReport(
+                                    customerId = item.customer.id,
+                                    customerName = item.customer.name,
+                                    phone = phoneFormatted,
+                                    channel = "SMS (بديل)",
+                                    success = true,
+                                    partsCount = smsResult.partsCount,
+                                    detail = detail,
+                                ),
+                            )
+                            _snapshot.update {
+                                it.copy(
+                                    smsSentCount = smsSentCount,
+                                    statusText = "تم إرسال SMS تلقائياً بدلاً من واتساب ✓",
+                                    reportItems = reports.toList(),
+                                )
+                            }
+                        } else {
+                            failedCount++
+                            val err = "الرقم ليس في واتساب • فشل SMS: ${smsResult.errorMessage ?: "تعذر الإرسال"}"
+                            repo.recordSendAttempt(
+                                customerId = item.customer.id,
+                                customerName = item.customer.name,
+                                phone = phoneFormatted,
+                                renderedMessage = item.renderedMessage,
+                                status = "FAILED",
+                                errorReason = err,
+                            )
+                            reports.add(CampaignItemReport(item.customer.id, item.customer.name, phoneFormatted, "SMS (بديل)", false, detail = err))
+                            _snapshot.update {
+                                it.copy(failedCount = failedCount, statusText = err, reportItems = reports.toList())
+                            }
+                        }
+                    } else {
+                        failedCount++
+                        val err = _snapshot.value.lastError ?: "الرقم غير مسجل في واتساب"
+                        repo.recordSendAttempt(
+                            customerId = item.customer.id,
+                            customerName = item.customer.name,
+                            phone = phoneFormatted,
+                            renderedMessage = item.renderedMessage,
+                            status = "FAILED",
+                            errorReason = err,
+                        )
+                        reports.add(CampaignItemReport(item.customer.id, item.customer.name, phoneFormatted, "واتساب", false, detail = err))
+                        _snapshot.update {
+                            it.copy(failedCount = failedCount, statusText = err, reportItems = reports.toList())
+                        }
                     }
                 }
                 StepOutcome.SKIPPED -> {
@@ -240,15 +570,17 @@ object WhatsAppAutomationManager {
                     repo.recordSendAttempt(
                         customerId = item.customer.id,
                         customerName = item.customer.name,
-                        phone = "+${item.cleanWhatsAppDigits}",
+                        phone = phoneFormatted,
                         renderedMessage = item.renderedMessage,
                         status = "SKIPPED",
                         errorReason = "تم التخطي يدوياً",
                     )
+                    reports.add(CampaignItemReport(item.customer.id, item.customer.name, phoneFormatted, "واتساب", false, detail = "تم التخطي يدوياً"))
                     _snapshot.update {
-                        it.copy(skippedCount = skippedCount, statusText = "تم تخطي العميل")
+                        it.copy(skippedCount = skippedCount, statusText = "تم تخطي العميل", reportItems = reports.toList())
                     }
                 }
+                StepOutcome.OFFLINE_PAUSED -> Unit
                 StepOutcome.CANCELLED -> break
                 StepOutcome.FAILED, null -> {
                     failedCount++
@@ -256,18 +588,18 @@ object WhatsAppAutomationManager {
                     repo.recordSendAttempt(
                         customerId = item.customer.id,
                         customerName = item.customer.name,
-                        phone = "+${item.cleanWhatsAppDigits}",
+                        phone = phoneFormatted,
                         renderedMessage = item.renderedMessage,
                         status = "FAILED",
                         errorReason = err,
                     )
+                    reports.add(CampaignItemReport(item.customer.id, item.customer.name, phoneFormatted, "واتساب", false, detail = err))
                     _snapshot.update {
-                        it.copy(failedCount = failedCount, statusText = err)
+                        it.copy(failedCount = failedCount, statusText = err, reportItems = reports.toList())
                     }
                 }
             }
 
-            // In FULL_AUTO mode, honor configured delay between messages; in FLOATING_ASSIST, advance right away!
             if (index < queue.lastIndex && !stoppedFlag && mode == AutomationMode.FULL_AUTO) {
                 val delaySec = settings.delayBetweenMessagesSec
                 for (sec in delaySec downTo 1) {
@@ -283,9 +615,11 @@ object WhatsAppAutomationManager {
                     delay(1000L)
                 }
             }
+            index++
         }
 
         val finalPhase = if (stoppedFlag) AutomationPhase.STOPPED else AutomationPhase.COMPLETED
+        val smsSummary = if (smsSentCount > 0) " | SMS: $smsSentCount" else ""
         _snapshot.update {
             it.copy(
                 phase = finalPhase,
@@ -293,10 +627,11 @@ object WhatsAppAutomationManager {
                 isPaused = false,
                 countdownSeconds = 0,
                 statusText = if (stoppedFlag) {
-                    "تم إيقاف الحملة (ناجح: $sentCount | فشل: $failedCount)"
+                    "تم إيقاف الحملة (واتساب: $sentCount$smsSummary | فشل: $failedCount)"
                 } else {
-                    "اكتمل الإرسال (ناجح: $sentCount | فشل: $failedCount)"
+                    "اكتمل الإرسال (واتساب: $sentCount$smsSummary | فشل: $failedCount)"
                 },
+                reportItems = reports.toList(),
             )
         }
     }
@@ -319,10 +654,19 @@ object WhatsAppAutomationManager {
         stepSignal?.complete(StepOutcome.SENT)
     }
 
-    fun onErrorDetectedByAccessibility(attemptId: Long, reason: String) {
+    fun onErrorDetectedByAccessibility(
+        attemptId: Long,
+        reason: String,
+        isNotOnWhatsApp: Boolean = false,
+    ) {
         if (attemptId != activeAttemptId) return
         _snapshot.update { it.copy(lastError = reason) }
-        stepSignal?.complete(StepOutcome.FAILED)
+        stepSignal?.complete(if (isNotOnWhatsApp) StepOutcome.NOT_ON_WHATSAPP else StepOutcome.INVALID_PHONE)
+    }
+
+    fun onNetworkOfflineDetectedByAccessibility(attemptId: Long) {
+        if (attemptId != activeAttemptId) return
+        stepSignal?.complete(StepOutcome.OFFLINE_PAUSED)
     }
 
     fun togglePause() {
@@ -332,7 +676,11 @@ object WhatsAppAutomationManager {
             it.copy(
                 isPaused = pausedFlag,
                 phase = if (pausedFlag) AutomationPhase.PAUSED else {
-                    if (it.mode == AutomationMode.FLOATING_ASSIST) AutomationPhase.WAITING_USER_NEXT else AutomationPhase.WAITING_FOR_SEND
+                    when (it.mode) {
+                        AutomationMode.FLOATING_ASSIST -> AutomationPhase.WAITING_USER_NEXT
+                        AutomationMode.SMS_DIRECT -> AutomationPhase.SMS_SENDING
+                        AutomationMode.FULL_AUTO -> AutomationPhase.WAITING_FOR_SEND
+                    }
                 },
                 statusText = if (pausedFlag) "متوقف مؤقتاً" else "تم الاستئناف...",
             )
@@ -360,12 +708,16 @@ object WhatsAppAutomationManager {
                 statusText = "تم إيقاف الإرسال",
             )
         }
-        context?.let { stopOverlayService(it) }
+        context?.let {
+            stopOverlayService(it)
+            stopSmsService(it)
+        }
     }
 
     fun dismissCompletedBanner(context: Context) {
         _snapshot.value = AutomationSnapshot()
         stopOverlayService(context)
+        stopSmsService(context)
     }
 
     private fun launchWhatsAppChat(
@@ -408,6 +760,23 @@ object WhatsAppAutomationManager {
     fun stopOverlayService(context: Context) {
         runCatching {
             context.stopService(Intent(context, AutomationOverlayService::class.java))
+        }
+    }
+
+    private fun startSmsService(context: Context) {
+        runCatching {
+            val intent = Intent(context, SmsCampaignService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+        }
+    }
+
+    private fun stopSmsService(context: Context) {
+        runCatching {
+            context.stopService(Intent(context, SmsCampaignService::class.java))
         }
     }
 }

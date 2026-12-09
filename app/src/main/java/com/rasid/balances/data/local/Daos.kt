@@ -21,6 +21,9 @@ interface CustomerDao {
     @Query("SELECT * FROM customers WHERE normalizedName = :normalizedName LIMIT 1")
     suspend fun findByNormalizedName(normalizedName: String): CustomerEntity?
 
+    @Query("SELECT * FROM customers WHERE normalizedName = :normalizedName")
+    suspend fun findAllByNormalizedName(normalizedName: String): List<CustomerEntity>
+
     @Query("SELECT * FROM customers WHERE normalizedPhone != '' AND normalizedPhone = :normalizedPhone LIMIT 1")
     suspend fun findByNormalizedPhone(normalizedPhone: String): CustomerEntity?
 

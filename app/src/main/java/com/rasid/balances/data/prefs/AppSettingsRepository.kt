@@ -17,6 +17,7 @@ enum class WhatsAppAppMode(val packageNameOrNull: String?) {
     AUTO(null),
     OFFICIAL("com.whatsapp"),
     BUSINESS("com.whatsapp.w4b"),
+    SMS_DIRECT(null),
 }
 
 data class AppSettings(
@@ -34,9 +35,13 @@ data class AppSettings(
     val selectedCreditTemplateId: Long = -1L,
     val overdueAlertThreshold: Double = 50000.0,
     val testWhatsAppPhone: String = "",
+    val smsFallbackWhenNotOnWhatsApp: Boolean = false,
+    val preferredSmsSubscriptionId: Int = -1,
     val lastBackupAt: Long = 0L,
     val lastBackupSizeBytes: Long = 0L,
     val backupReminderDays: Int = 7,
+    val ignoredUpdateVersion: String = "",
+    val lastUpdateCheckAt: Long = 0L,
 ) {
     fun isBackupReminderDue(nowMs: Long = System.currentTimeMillis()): Boolean {
         if (backupReminderDays <= 0) return false
@@ -72,11 +77,18 @@ class AppSettingsRepository(context: Context) {
             useSeparateTemplatesByDirection = prefs.getBoolean(KEY_SEPARATE_TEMPLATES, false),
             selectedDebitTemplateId = prefs.getLong(KEY_DEBIT_TEMPLATE_ID, -1L),
             selectedCreditTemplateId = prefs.getLong(KEY_CREDIT_TEMPLATE_ID, -1L),
-            overdueAlertThreshold = prefs.getFloat(KEY_OVERDUE_THRESHOLD, 50000f).toDouble().coerceAtLeast(0.0),
+            overdueAlertThreshold = prefs.getString(KEY_OVERDUE_THRESHOLD_STR, null)
+                ?.toDoubleOrNull()
+                ?.coerceAtLeast(0.0)
+                ?: prefs.getFloat(KEY_OVERDUE_THRESHOLD, 50000f).toDouble().coerceAtLeast(0.0),
             testWhatsAppPhone = prefs.getString(KEY_TEST_WA_PHONE, "") ?: "",
+            smsFallbackWhenNotOnWhatsApp = prefs.getBoolean(KEY_SMS_FALLBACK_NOT_WA, false),
+            preferredSmsSubscriptionId = prefs.getInt(KEY_SMS_SUB_ID, -1),
             lastBackupAt = prefs.getLong(KEY_LAST_BACKUP_AT, 0L),
             lastBackupSizeBytes = prefs.getLong(KEY_LAST_BACKUP_SIZE, 0L),
             backupReminderDays = prefs.getInt(KEY_BACKUP_REMINDER_DAYS, 7).coerceIn(0, 90),
+            ignoredUpdateVersion = prefs.getString(KEY_IGNORED_UPDATE_VERSION, "") ?: "",
+            lastUpdateCheckAt = prefs.getLong(KEY_LAST_UPDATE_CHECK_AT, 0L),
         )
     }
 
@@ -155,6 +167,7 @@ class AppSettingsRepository(context: Context) {
 
     fun updateOverdueAlertThreshold(amount: Double) = edit {
         val safe = amount.coerceAtLeast(0.0)
+        putString(KEY_OVERDUE_THRESHOLD_STR, safe.toBigDecimal().stripTrailingZeros().toPlainString())
         putFloat(KEY_OVERDUE_THRESHOLD, safe.toFloat())
         _settings.update { it.copy(overdueAlertThreshold = safe) }
     }
@@ -163,6 +176,16 @@ class AppSettingsRepository(context: Context) {
         val cleaned = phone.trim()
         putString(KEY_TEST_WA_PHONE, cleaned)
         _settings.update { it.copy(testWhatsAppPhone = cleaned) }
+    }
+
+    fun updateSmsFallbackWhenNotOnWhatsApp(enabled: Boolean) = edit {
+        putBoolean(KEY_SMS_FALLBACK_NOT_WA, enabled)
+        _settings.update { it.copy(smsFallbackWhenNotOnWhatsApp = enabled) }
+    }
+
+    fun updatePreferredSmsSubscriptionId(subId: Int) = edit {
+        putInt(KEY_SMS_SUB_ID, subId)
+        _settings.update { it.copy(preferredSmsSubscriptionId = subId) }
     }
 
     fun recordBackupCreated(timestamp: Long, sizeBytes: Long) = edit {
@@ -182,6 +205,17 @@ class AppSettingsRepository(context: Context) {
         _settings.update { it.copy(backupReminderDays = safe) }
     }
 
+    fun updateIgnoredUpdateVersion(versionName: String) = edit {
+        val cleaned = versionName.trim()
+        putString(KEY_IGNORED_UPDATE_VERSION, cleaned)
+        _settings.update { it.copy(ignoredUpdateVersion = cleaned) }
+    }
+
+    fun recordUpdateChecked(timestamp: Long) = edit {
+        putLong(KEY_LAST_UPDATE_CHECK_AT, timestamp)
+        _settings.update { it.copy(lastUpdateCheckAt = timestamp) }
+    }
+
     fun applyRestoredSettings(restored: AppSettings) = edit {
         putString(KEY_COMPANY_NAME, restored.companyName)
         putBoolean(KEY_COMPANY_PROMPTED, restored.hasPromptedCompany || restored.companyName.isNotBlank())
@@ -195,8 +229,12 @@ class AppSettingsRepository(context: Context) {
         putBoolean(KEY_SEPARATE_TEMPLATES, restored.useSeparateTemplatesByDirection)
         putLong(KEY_DEBIT_TEMPLATE_ID, restored.selectedDebitTemplateId)
         putLong(KEY_CREDIT_TEMPLATE_ID, restored.selectedCreditTemplateId)
-        putFloat(KEY_OVERDUE_THRESHOLD, restored.overdueAlertThreshold.toFloat().coerceAtLeast(0f))
+        val safeThreshold = restored.overdueAlertThreshold.coerceAtLeast(0.0)
+        putString(KEY_OVERDUE_THRESHOLD_STR, safeThreshold.toBigDecimal().stripTrailingZeros().toPlainString())
+        putFloat(KEY_OVERDUE_THRESHOLD, safeThreshold.toFloat())
         putString(KEY_TEST_WA_PHONE, restored.testWhatsAppPhone)
+        putBoolean(KEY_SMS_FALLBACK_NOT_WA, restored.smsFallbackWhenNotOnWhatsApp)
+        putInt(KEY_SMS_SUB_ID, restored.preferredSmsSubscriptionId)
         putInt(KEY_BACKUP_REMINDER_DAYS, restored.backupReminderDays.coerceIn(0, 90))
         _settings.value = readFromPrefs()
     }
@@ -219,9 +257,14 @@ class AppSettingsRepository(context: Context) {
         const val KEY_DEBIT_TEMPLATE_ID = "selected_debit_template_id"
         const val KEY_CREDIT_TEMPLATE_ID = "selected_credit_template_id"
         const val KEY_OVERDUE_THRESHOLD = "overdue_alert_threshold"
+        const val KEY_OVERDUE_THRESHOLD_STR = "overdue_alert_threshold_precise"
         const val KEY_TEST_WA_PHONE = "test_whatsapp_phone"
+        const val KEY_SMS_FALLBACK_NOT_WA = "sms_fallback_not_on_whatsapp"
+        const val KEY_SMS_SUB_ID = "preferred_sms_subscription_id"
         const val KEY_LAST_BACKUP_AT = "last_backup_at"
         const val KEY_LAST_BACKUP_SIZE = "last_backup_size"
         const val KEY_BACKUP_REMINDER_DAYS = "backup_reminder_days"
+        const val KEY_IGNORED_UPDATE_VERSION = "ignored_update_version"
+        const val KEY_LAST_UPDATE_CHECK_AT = "last_update_check_at"
     }
 }

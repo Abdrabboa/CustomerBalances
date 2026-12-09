@@ -389,4 +389,146 @@ object AppIcons {
             }
         }
     }
+
+    val Eye: ImageVector by lazy {
+        strokeIcon("Eye") {
+            strokePath {
+                moveTo(2f, 12f); curveTo(4.5f, 7f, 8f, 5f, 12f, 5f); curveTo(16f, 5f, 19.5f, 7f, 22f, 12f)
+                curveTo(19.5f, 17f, 16f, 19f, 12f, 19f); curveTo(8f, 19f, 4.5f, 17f, 2f, 12f); close()
+                moveTo(12f, 15f); arcTo(3f, 3f, 0f, true, false, 12f, 9f); arcTo(3f, 3f, 0f, true, false, 12f, 15f)
+            }
+        }
+    }
+
+    val EyeOff: ImageVector by lazy {
+        strokeIcon("EyeOff") {
+            strokePath {
+                moveTo(17.94f, 17.94f); arcTo(10.07f, 10.07f, 0f, false, true, 12f, 19f)
+                curveTo(8f, 19f, 4.5f, 17f, 2f, 12f); curveTo(3.2f, 9.6f, 4.9f, 7.8f, 6.9f, 6.6f)
+                moveTo(9.9f, 5.2f); arcTo(9.12f, 9.12f, 0f, false, true, 12f, 5f)
+                curveTo(16f, 5f, 19.5f, 7f, 22f, 12f); curveTo(21.3f, 13.4f, 20.4f, 14.6f, 19.4f, 15.6f)
+                moveTo(14.12f, 14.12f); arcTo(3f, 3f, 0f, true, true, 9.88f, 9.88f)
+                moveTo(2f, 2f); lineTo(22f, 22f)
+            }
+        }
+    }
+
+    val Bell: ImageVector by lazy {
+        strokeIcon("Bell") {
+            strokePath {
+                moveTo(18f, 8f); arcTo(6f, 6f, 0f, false, false, 6f, 8f)
+                curveTo(6f, 15f, 3f, 17f, 3f, 17f); horizontalLineTo(21f); curveTo(21f, 17f, 18f, 15f, 18f, 8f)
+                moveTo(13.73f, 21f); arcTo(2f, 2f, 0f, false, true, 10.27f, 21f)
+            }
+        }
+    }
+
+    val PieChart: ImageVector by lazy {
+        strokeIcon("PieChart") {
+            strokePath {
+                moveTo(21.21f, 15.89f); arcTo(10f, 10f, 0f, true, true, 8f, 2.83f)
+                moveTo(22f, 12f); arcTo(10f, 10f, 0f, false, false, 12f, 2f); verticalLineTo(12f); close()
+            }
+        }
+    }
+
+    val ArrowUpRight: ImageVector by lazy {
+        strokeIcon("ArrowUpRight") {
+            strokePath {
+                moveTo(7f, 17f); lineTo(17f, 7f)
+                moveTo(7f, 7f); horizontalLineTo(17f); verticalLineTo(17f)
+            }
+        }
+    }
+
+    val ArrowDownLeft: ImageVector by lazy {
+        strokeIcon("ArrowDownLeft") {
+            strokePath {
+                moveTo(17f, 7f); lineTo(7f, 17f)
+                moveTo(17f, 17f); horizontalLineTo(7f); verticalLineTo(7f)
+            }
+        }
+    }
+
+    val Home: ImageVector by lazy {
+        strokeIcon("Home") {
+            strokePath {
+                moveTo(3f, 9f); lineTo(12f, 2f); lineTo(21f, 9f)
+                verticalLineTo(20f); arcTo(2f, 2f, 0f, false, true, 19f, 22f)
+                horizontalLineTo(5f); arcTo(2f, 2f, 0f, false, true, 3f, 20f); close()
+                moveTo(9f, 22f); verticalLineTo(12f); horizontalLineTo(15f); verticalLineTo(22f)
+            }
+        }
+    }
+
+    val ChevronLeft: ImageVector by lazy {
+        strokeIcon("ChevronLeft") {
+            strokePath {
+                moveTo(15f, 18f); lineTo(9f, 12f); lineTo(15f, 6f)
+            }
+        }
+    }
+
+    val ChevronDown: ImageVector by lazy {
+        strokeIcon("ChevronDown") {
+            strokePath {
+                moveTo(6f, 9f); lineTo(12f, 15f); lineTo(18f, 9f)
+            }
+        }
+    }
+
+    val Sms: ImageVector by lazy {
+        strokeIcon("Sms") {
+            strokePath {
+                moveTo(21f, 15f); arcTo(2f, 2f, 0f, false, true, 19f, 17f)
+                horizontalLineTo(7f); lineTo(3f, 21f); verticalLineTo(5f)
+                arcTo(2f, 2f, 0f, false, true, 5f, 3f); horizontalLineTo(19f)
+                arcTo(2f, 2f, 0f, false, true, 21f, 5f); close()
+                moveTo(8f, 9f); horizontalLineTo(16f)
+                moveTo(8f, 13f); horizontalLineTo(13f)
+            }
+        }
+    }
+
+    val ChevronUp: ImageVector by lazy {
+        strokeIcon("ChevronUp") {
+            strokePath {
+                moveTo(6f, 15f); lineTo(12f, 9f); lineTo(18f, 15f)
+            }
+        }
+    }
+
+    val Share: ImageVector by lazy {
+        strokeIcon("Share") {
+            strokePath {
+                moveTo(4f, 12f); verticalLineTo(20f); arcTo(2f, 2f, 0f, false, false, 6f, 22f)
+                horizontalLineTo(18f); arcTo(2f, 2f, 0f, false, false, 20f, 20f); verticalLineTo(12f)
+                moveTo(16f, 6f); lineTo(12f, 2f); lineTo(8f, 6f)
+                moveTo(12f, 2f); verticalLineTo(15f)
+            }
+        }
+    }
+
+    val SimCard: ImageVector by lazy {
+        strokeIcon("SimCard") {
+            strokePath {
+                moveTo(7f, 2f); horizontalLineTo(15f); lineTo(19f, 6f); verticalLineTo(20f)
+                arcTo(2f, 2f, 0f, false, true, 17f, 22f); horizontalLineTo(7f)
+                arcTo(2f, 2f, 0f, false, true, 5f, 20f); verticalLineTo(4f)
+                arcTo(2f, 2f, 0f, false, true, 7f, 2f); close()
+                moveTo(9f, 11f); horizontalLineTo(15f); verticalLineTo(17f); horizontalLineTo(9f); close()
+            }
+        }
+    }
+
+    val CheckSquare: ImageVector by lazy {
+        strokeIcon("CheckSquare") {
+            strokePath {
+                moveTo(9f, 11f); lineTo(12f, 14f); lineTo(22f, 4f)
+                moveTo(21f, 12f); verticalLineTo(19f); arcTo(2f, 2f, 0f, false, true, 19f, 21f)
+                horizontalLineTo(5f); arcTo(2f, 2f, 0f, false, true, 3f, 19f); verticalLineTo(5f)
+                arcTo(2f, 2f, 0f, false, true, 5f, 3f); horizontalLineTo(16f)
+            }
+        }
+    }
 }

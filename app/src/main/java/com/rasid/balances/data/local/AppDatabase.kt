@@ -17,7 +17,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ImportBatchEntity::class,
         ImportBatchChangeEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -126,6 +126,14 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Allow multiple distinct customers sharing the same normalized name when phones differ
+                db.execSQL("DROP INDEX IF EXISTS `index_customers_normalizedName`")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_customers_normalizedName` ON `customers` (`normalizedName`)")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -133,8 +141,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "rasid_balances.db",
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
-                    .fallbackToDestructiveMigration(dropAllTables = true)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { instance = it }
             }

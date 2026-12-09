@@ -90,12 +90,39 @@ object ContactMatcher {
             .filter { it.normalizedPhone !in existingPhones }
         if (preparedContacts.isEmpty()) return emptyList()
 
+        // Token & key index reduces scan from O(N * M) to near-linear over real candidates
+        val tokenIndex = HashMap<String, MutableList<PreparedContact>>(preparedContacts.size * 2)
+        val keyIndex = HashMap<String, MutableList<PreparedContact>>(preparedContacts.size * 2)
+        for (pc in preparedContacts) {
+            for (tok in pc.profile.coreTokens) {
+                tokenIndex.getOrPut(tok) { mutableListOf() }.add(pc)
+            }
+            if (pc.profile.fullKey.isNotEmpty()) {
+                keyIndex.getOrPut(pc.profile.fullKey) { mutableListOf() }.add(pc)
+            }
+            if (pc.profile.mainKey.isNotEmpty()) {
+                keyIndex.getOrPut(pc.profile.mainKey) { mutableListOf() }.add(pc)
+            }
+            for (alias in pc.profile.aliasKeys) {
+                keyIndex.getOrPut(alias) { mutableListOf() }.add(pc)
+            }
+        }
+
         val candidates = mutableListOf<ScoredCandidate>()
         for (customer in missingCustomers) {
             val cProfile = buildNameProfile(customer.name)
+            val shortlist = LinkedHashSet<PreparedContact>()
+            keyIndex[cProfile.fullKey]?.let { shortlist.addAll(it) }
+            keyIndex[cProfile.mainKey]?.let { shortlist.addAll(it) }
+            for (alias in cProfile.aliasKeys) {
+                keyIndex[alias]?.let { shortlist.addAll(it) }
+            }
+            for (tok in cProfile.coreTokens) {
+                tokenIndex[tok]?.let { shortlist.addAll(it) }
+            }
             var bestForCustomer: ScoredCandidate? = null
 
-            for (contact in preparedContacts) {
+            for (contact in shortlist) {
                 val scored = scorePair(customer, cProfile, contact) ?: continue
                 if (bestForCustomer == null || scored.score > bestForCustomer.score) {
                     bestForCustomer = scored

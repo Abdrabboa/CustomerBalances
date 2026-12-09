@@ -47,6 +47,11 @@ sealed interface DeleteCustomerOutcome {
     data class BlockedNeedsArchive(val message: String) : DeleteCustomerOutcome
 }
 
+data class BatchDeleteOutcome(
+    val deletedCount: Int,
+    val blockedCount: Int,
+)
+
 enum class FinancialAdjustmentMode {
     PAYMENT_RECEIVED, // استلام دفعة (يخصم من عليه أولاً ثم يزيد له)
     ADD_DEBIT,        // إضافة دين جديد عليه
@@ -100,25 +105,25 @@ class CustomerRepository(private val database: AppDatabase) {
         val defaults = listOf(
             MessageTemplateEntity(
                 title = "إشعار رصيد ذكي (عليكم / لكم)",
-                body = "مرحباً [اسم العميل]، معكم [اسم الشركة].\n[عليكم أو لكم] مبلغ [المبلغ] [العملة].",
+                body = "مرحباً [اسم العميل]، معكم [اسم النشاط].\n[عليكم أو لكم] مبلغ [المبلغ] [العملة].",
                 isDefault = true,
                 targetDirection = "BOTH",
             ),
             MessageTemplateEntity(
                 title = "مطالبة مهذبة للديون (عليه)",
-                body = "الأخ/ [اسم العميل] المحترم، تحية طيبة من [اسم الشركة].\nنود تذكيركم بأن الرصيد المستحق عليكم هو [المبلغ] [العملة] حتى تاريخ [التاريخ]، يرجى ترتيب السداد.",
+                body = "الأخ/ [اسم العميل] المحترم، تحية طيبة من [اسم النشاط].\nنود تذكيركم بأن الرصيد المستحق عليكم هو [المبلغ] [العملة] حتى تاريخ [التاريخ]، يرجى ترتيب السداد.",
                 isDefault = false,
                 targetDirection = "DEBIT",
             ),
             MessageTemplateEntity(
                 title = "إشعار رصيد دائن للعميل (له)",
-                body = "مرحباً [اسم العميل]، معكم [اسم الشركة].\nنحيطكم علماً بأن رصيدكم الدائن لدينا هو [المبلغ] [العملة] بتاريخ [التاريخ].",
+                body = "مرحباً [اسم العميل]، معكم [اسم النشاط].\nنحيطكم علماً بأن رصيدكم الدائن لدينا هو [المبلغ] [العملة] بتاريخ [التاريخ].",
                 isDefault = false,
                 targetDirection = "CREDIT",
             ),
             MessageTemplateEntity(
                 title = "كشف تفصيلي (عليه / له / الصافي)",
-                body = "مرحباً [اسم العميل]، معكم [اسم الشركة].\nتفاصيل حسابكم:\n• عليكم: [عليه]\n• لكم: [له]\n• الصافي: [الصافي] [العملة]",
+                body = "مرحباً [اسم العميل]، معكم [اسم النشاط].\nتفاصيل حسابكم:\n• عليكم: [عليه]\n• لكم: [له]\n• الصافي: [الصافي] [العملة]",
                 isDefault = false,
                 targetDirection = "BOTH",
             ),
@@ -151,50 +156,68 @@ class CustomerRepository(private val database: AppDatabase) {
         val normPhone = NormalizationUtils.normalizePhone(rawPhone, defaultCountryCode)
         val displayPhone = NormalizationUtils.formatPhoneForDisplay(rawPhone, defaultCountryCode)
 
-        val existingByName = customerDao.findByNormalizedName(normName)
-        if (existingByName != null && existingByName.id != editingId) {
-            return SaveCustomerResult.DuplicateFound(existingByName, isPhoneDuplicate = false)
-        }
         if (normPhone.isNotEmpty()) {
             val existingByPhone = customerDao.findByNormalizedPhone(normPhone)
             if (existingByPhone != null && existingByPhone.id != editingId) {
                 return SaveCustomerResult.DuplicateFound(existingByPhone, isPhoneDuplicate = true)
             }
         }
+        val sameNameCustomers = customerDao.findAllByNormalizedName(normName).filter { it.id != editingId }
+        val blockingNameMatch = sameNameCustomers.firstOrNull { existing ->
+            normPhone.isEmpty() || existing.normalizedPhone.isEmpty() || existing.normalizedPhone == normPhone
+        }
+        if (blockingNameMatch != null) {
+            return SaveCustomerResult.DuplicateFound(blockingNameMatch, isPhoneDuplicate = false)
+        }
 
         val now = System.currentTimeMillis()
         return if (editingId == null) {
-            val insertedId = customerDao.insert(
-                CustomerEntity(
-                    name = cleanName,
-                    normalizedName = normName,
-                    phone = displayPhone,
-                    normalizedPhone = normPhone,
-                    arrearsAmount = arrearsAmount,
-                    currentDebtAmount = currentDebtAmount,
-                    balance = netBalance,
-                    debitBalance = cleanDebit,
-                    creditBalance = cleanCredit,
-                    currency = currency.trim().ifEmpty { "ريال يمني" },
-                    notes = notes.trim(),
-                    excludedFromBroadcast = excludedFromBroadcast,
-                    createdAt = now,
-                    updatedAt = now,
-                ),
-            )
-            if (displayPhone.isNotEmpty()) {
-                phoneHistoryDao.insert(
-                    CustomerPhoneHistoryEntity(
-                        customerId = insertedId,
-                        oldPhone = "",
-                        newPhone = displayPhone,
-                        sourceLabel = "تسجيل جديد",
-                        confirmed = true,
-                        timestamp = now,
+            database.withTransaction {
+                val insertedId = customerDao.insert(
+                    CustomerEntity(
+                        name = cleanName,
+                        normalizedName = normName,
+                        phone = displayPhone,
+                        normalizedPhone = normPhone,
+                        arrearsAmount = arrearsAmount,
+                        currentDebtAmount = currentDebtAmount,
+                        balance = netBalance,
+                        debitBalance = cleanDebit,
+                        creditBalance = cleanCredit,
+                        currency = currency.trim().ifEmpty { "ريال يمني" },
+                        notes = notes.trim(),
+                        excludedFromBroadcast = excludedFromBroadcast,
+                        createdAt = now,
+                        updatedAt = now,
                     ),
                 )
+                if (displayPhone.isNotEmpty()) {
+                    phoneHistoryDao.insert(
+                        CustomerPhoneHistoryEntity(
+                            customerId = insertedId,
+                            oldPhone = "",
+                            newPhone = displayPhone,
+                            sourceLabel = "تسجيل جديد",
+                            confirmed = true,
+                            timestamp = now,
+                        ),
+                    )
+                }
+                if (abs(netBalance) > 0.004 || cleanDebit > 0.004 || cleanCredit > 0.004) {
+                    transactionDao.insert(
+                        BalanceTransactionEntity(
+                            customerId = insertedId,
+                            deltaAmount = netBalance,
+                            previousBalance = 0.0,
+                            newBalance = netBalance,
+                            type = "رصيد افتتاحي",
+                            note = notes.trim(),
+                            timestamp = now,
+                        ),
+                    )
+                }
+                SaveCustomerResult.Success(insertedId)
             }
-            SaveCustomerResult.Success(insertedId)
         } else {
             database.withTransaction {
                 val existing = customerDao.getById(editingId)
@@ -238,6 +261,21 @@ class CustomerRepository(private val database: AppDatabase) {
                         updatedAt = now,
                     ),
                 )
+                val balanceDelta = netBalance - existing.balance
+                val sidesChanged = abs(cleanDebit - existing.debitBalance) > 0.004 || abs(cleanCredit - existing.creditBalance) > 0.004
+                if (abs(balanceDelta) > 0.004 || sidesChanged) {
+                    transactionDao.insert(
+                        BalanceTransactionEntity(
+                            customerId = editingId,
+                            deltaAmount = balanceDelta,
+                            previousBalance = existing.balance,
+                            newBalance = netBalance,
+                            type = "تعديل يدوي",
+                            note = notes.trim(),
+                            timestamp = now,
+                        ),
+                    )
+                }
                 SaveCustomerResult.Success(editingId)
             }
         }
@@ -383,7 +421,7 @@ class CustomerRepository(private val database: AppDatabase) {
 
     suspend fun annotateAgainstDatabase(parsed: List<ParsedCsvCustomer>): List<ParsedCsvCustomer> {
         val dbCustomers = customerDao.getAllSnapshot()
-        val byName = dbCustomers.associateBy { it.normalizedName }
+        val byNameList = dbCustomers.groupBy { it.normalizedName }
         val byPhone = dbCustomers.filter { it.normalizedPhone.isNotEmpty() }.associateBy { it.normalizedPhone }
 
         return parsed.map { item ->
@@ -392,9 +430,35 @@ class CustomerRepository(private val database: AppDatabase) {
             ) {
                 return@map item
             }
-            val matchName = byName[item.normalizedName]
             val matchPhone = if (item.normalizedPhone.isNotEmpty()) byPhone[item.normalizedPhone] else null
+            val sameNameCandidates = byNameList[item.normalizedName].orEmpty()
+            val matchName = when {
+                sameNameCandidates.isEmpty() -> null
+                item.normalizedPhone.isEmpty() -> sameNameCandidates.first()
+                else -> sameNameCandidates.firstOrNull {
+                    it.normalizedPhone == item.normalizedPhone || it.normalizedPhone.isEmpty()
+                }
+            }
             when {
+                matchPhone != null -> {
+                    val sameName = matchPhone.normalizedName == item.normalizedName
+                    val detail = if (sameName) {
+                        if (matchPhone.isArchived) "تطابق مطابق (عميل مؤرشف)" else "تطابق بالاسم والرقم"
+                    } else {
+                        "تطابق برقم الهاتف (${matchPhone.name})"
+                    }
+                    item.copy(
+                        duplicateReason = if (sameName) DuplicateReason.DUPLICATE_NAME_IN_DB else DuplicateReason.DUPLICATE_PHONE_IN_DB,
+                        existingCustomerId = matchPhone.id,
+                        existingHasPhone = true,
+                        existingPhone = matchPhone.phone,
+                        phoneChangedFromExisting = false,
+                        existingIsArchived = matchPhone.isArchived,
+                        matchReasonDetail = detail,
+                        previousBalance = matchPhone.balance,
+                        selectedForImport = false,
+                    )
+                }
                 matchName != null -> {
                     val missingPhoneInDb = matchName.normalizedPhone.isEmpty() && item.normalizedPhone.isNotEmpty()
                     val phoneChanged = matchName.normalizedPhone.isNotEmpty() &&
@@ -403,8 +467,8 @@ class CustomerRepository(private val database: AppDatabase) {
                     val detail = buildString {
                         append("تطابق بالاسم")
                         if (matchName.isArchived) append(" (عميل مؤرشف)")
-                        if (phoneChanged) append(" • رقم جديد مختلف عن المحفوظ")
-                        else if (missingPhoneInDb) append(" • سيتم استكمال الرقم المفقود")
+                        if (phoneChanged) append(" • رقم جديد")
+                        else if (missingPhoneInDb) append(" • استكمال رقم")
                     }
                     item.copy(
                         duplicateReason = DuplicateReason.DUPLICATE_NAME_IN_DB,
@@ -418,20 +482,6 @@ class CustomerRepository(private val database: AppDatabase) {
                         selectedForImport = missingPhoneInDb,
                     )
                 }
-                matchPhone != null -> {
-                    val detail = "تطابق برقم الهاتف (${matchPhone.name}) رغم اختلاف الاسم في الملف"
-                    item.copy(
-                        duplicateReason = DuplicateReason.DUPLICATE_PHONE_IN_DB,
-                        existingCustomerId = matchPhone.id,
-                        existingHasPhone = true,
-                        existingPhone = matchPhone.phone,
-                        phoneChangedFromExisting = false,
-                        existingIsArchived = matchPhone.isArchived,
-                        matchReasonDetail = detail,
-                        previousBalance = matchPhone.balance,
-                        selectedForImport = false,
-                    )
-                }
                 else -> item.copy(
                     duplicateReason = DuplicateReason.NONE,
                     existingCustomerId = null,
@@ -439,7 +489,7 @@ class CustomerRepository(private val database: AppDatabase) {
                     existingPhone = "",
                     phoneChangedFromExisting = false,
                     existingIsArchived = false,
-                    matchReasonDetail = "عميل جديد غير مسجل سابقاً",
+                    matchReasonDetail = "عميل جديد",
                     previousBalance = null,
                     selectedForImport = true,
                 )
@@ -454,6 +504,7 @@ class CustomerRepository(private val database: AppDatabase) {
         fileName: String = "",
         sourceLabel: String = "",
         currency: String = "",
+        defaultCurrency: String = "ريال يمني",
         fileHashSha256: String = "",
     ): ImportExecutionSummary {
         var inserted = 0
@@ -464,14 +515,18 @@ class CustomerRepository(private val database: AppDatabase) {
         var increasedCount = 0
         var decreasedCount = 0
         val batchChanges = mutableListOf<ImportBatchChangeEntity>()
+        val fallbackCurrency = currency.trim().ifEmpty { defaultCurrency.trim().ifEmpty { "ريال يمني" } }
 
         database.withTransaction {
             val dbCustomers = customerDao.getAllSnapshot().toMutableList()
-            val activePre = dbCustomers.filter { !it.isArchived }
+            val activePre = dbCustomers.filter {
+                !it.isArchived && it.currency.ifBlank { fallbackCurrency } == fallbackCurrency
+            }
             val prevReceivable = activePre.filter { it.balance > 0.004 }.sumOf { it.balance }
             val prevPayable = activePre.filter { it.balance < -0.004 }.sumOf { abs(it.balance) }
 
-            val byName = dbCustomers.associateByTo(HashMap()) { it.normalizedName }
+            val byId = dbCustomers.associateByTo(HashMap()) { it.id }
+            val byName = dbCustomers.groupBy { it.normalizedName }.mapValuesTo(HashMap()) { it.value.toMutableList() }
             val byPhone = dbCustomers.filter { it.normalizedPhone.isNotEmpty() }
                 .associateByTo(HashMap()) { it.normalizedPhone }
             val now = System.currentTimeMillis()
@@ -489,8 +544,11 @@ class CustomerRepository(private val database: AppDatabase) {
                     continue
                 }
 
-                val existing = byName[item.normalizedName]
+                val existing = item.existingCustomerId?.let { byId[it] }
                     ?: item.normalizedPhone.takeIf { it.isNotEmpty() }?.let { byPhone[it] }
+                    ?: byName[item.normalizedName]?.firstOrNull { cand ->
+                        item.normalizedPhone.isEmpty() || cand.normalizedPhone.isEmpty() || cand.normalizedPhone == item.normalizedPhone
+                    }
 
                 if (existing != null) {
                     val canAddMissingPhone = fillMissingPhones &&
@@ -537,7 +595,11 @@ class CustomerRepository(private val database: AppDatabase) {
                             updatedAt = now,
                         )
                         customerDao.update(updatedEntity)
-                        byName[updatedEntity.normalizedName] = updatedEntity
+                        byId[updatedEntity.id] = updatedEntity
+                        byName.getOrPut(updatedEntity.normalizedName) { mutableListOf() }.let { list ->
+                            list.removeAll { it.id == updatedEntity.id }
+                            list.add(updatedEntity)
+                        }
                         if (updatedEntity.normalizedPhone.isNotEmpty()) {
                             byPhone[updatedEntity.normalizedPhone] = updatedEntity
                         }
@@ -595,7 +657,11 @@ class CustomerRepository(private val database: AppDatabase) {
                             updatedAt = now,
                         )
                         customerDao.update(enriched)
-                        byName[enriched.normalizedName] = enriched
+                        byId[enriched.id] = enriched
+                        byName.getOrPut(enriched.normalizedName) { mutableListOf() }.let { list ->
+                            list.removeAll { it.id == enriched.id }
+                            list.add(enriched)
+                        }
                         byPhone[enriched.normalizedPhone] = enriched
                         phoneHistoryDao.insert(
                             CustomerPhoneHistoryEntity(
@@ -643,14 +709,15 @@ class CustomerRepository(private val database: AppDatabase) {
                     balance = item.balance,
                     debitBalance = item.debitBalance,
                     creditBalance = item.creditBalance,
-                    currency = item.currency.ifEmpty { "ريال يمني" },
+                    currency = item.currency.ifEmpty { fallbackCurrency },
                     notes = item.notes,
                     createdAt = now,
                     updatedAt = now,
                 )
                 val newId = customerDao.insert(newEntity)
                 val persisted = newEntity.copy(id = newId)
-                byName[persisted.normalizedName] = persisted
+                byId[persisted.id] = persisted
+                byName.getOrPut(persisted.normalizedName) { mutableListOf() }.add(persisted)
                 if (persisted.normalizedPhone.isNotEmpty()) {
                     byPhone[persisted.normalizedPhone] = persisted
                 }
@@ -662,6 +729,19 @@ class CustomerRepository(private val database: AppDatabase) {
                             newPhone = persisted.phone,
                             sourceLabel = "استيراد: $batchNote",
                             confirmed = true,
+                            timestamp = now,
+                        ),
+                    )
+                }
+                if (abs(persisted.balance) > 0.004 || persisted.debitBalance > 0.004 || persisted.creditBalance > 0.004) {
+                    transactionDao.insert(
+                        BalanceTransactionEntity(
+                            customerId = newId,
+                            deltaAmount = persisted.balance,
+                            previousBalance = 0.0,
+                            newBalance = persisted.balance,
+                            type = "رصيد استيراد",
+                            note = batchNote,
                             timestamp = now,
                         ),
                     )
@@ -681,14 +761,16 @@ class CustomerRepository(private val database: AppDatabase) {
             }
 
             if (fileName.isNotEmpty() || inserted > 0 || updated > 0 || phonesAdded > 0) {
-                val afterCustomers = customerDao.getAllSnapshot().filter { !it.isArchived }
+                val afterCustomers = customerDao.getAllSnapshot().filter {
+                    !it.isArchived && it.currency.ifBlank { fallbackCurrency } == fallbackCurrency
+                }
                 val afterReceivable = afterCustomers.filter { it.balance > 0.004 }.sumOf { it.balance }
                 val afterPayable = afterCustomers.filter { it.balance < -0.004 }.sumOf { abs(it.balance) }
                 val batchId = importBatchDao.insertBatch(
                     ImportBatchEntity(
                         fileName = batchNote,
                         sourceLabel = sourceLabel.ifBlank { "استيراد" },
-                        currency = currency.ifBlank { items.firstOrNull()?.currency ?: "ريال يمني" },
+                        currency = fallbackCurrency,
                         totalInFile = items.size,
                         insertedCount = inserted,
                         updatedCount = updated,
@@ -707,9 +789,10 @@ class CustomerRepository(private val database: AppDatabase) {
                 if (batchChanges.isNotEmpty()) {
                     val sortedChanges = batchChanges
                         .sortedByDescending { abs(it.deltaAmount) }
-                        .take(1000)
                         .map { it.copy(batchId = batchId) }
-                    importBatchDao.insertChanges(sortedChanges)
+                    sortedChanges.chunked(500).forEach { chunk ->
+                        importBatchDao.insertChanges(chunk)
+                    }
                 }
             }
         }
@@ -778,6 +861,7 @@ class CustomerRepository(private val database: AppDatabase) {
             }
 
             transactionDao.deleteForBatch(latest.timestamp, "تحديث استيراد")
+            transactionDao.deleteForBatch(latest.timestamp, "رصيد استيراد")
             importBatchDao.markRolledBack(batchId, now)
             RollbackBatchResult.Success(restoredCount = restoredCount, removedCount = removedCount)
         }
@@ -849,6 +933,44 @@ class CustomerRepository(private val database: AppDatabase) {
             sendLogDao.deleteForCustomer(customerId)
             customerDao.deleteById(customerId)
             DeleteCustomerOutcome.Deleted
+        }
+    }
+
+    suspend fun deleteCustomersBatch(customerIds: Set<Long>): BatchDeleteOutcome {
+        if (customerIds.isEmpty()) return BatchDeleteOutcome(0, 0)
+        var deletedCount = 0
+        var blockedCount = 0
+        database.withTransaction {
+            for (customerId in customerIds) {
+                val existing = customerDao.getById(customerId) ?: continue
+                val hasBalance = abs(existing.balance) > 0.004 || existing.debitBalance > 0.004 || existing.creditBalance > 0.004
+                val txCount = transactionDao.countForCustomer(customerId)
+                if ((hasBalance || txCount > 0) && !existing.isArchived) {
+                    blockedCount++
+                    continue
+                }
+                phoneHistoryDao.deleteForCustomer(customerId)
+                transactionDao.deleteForCustomer(customerId)
+                sendLogDao.deleteForCustomer(customerId)
+                customerDao.deleteById(customerId)
+                deletedCount++
+            }
+        }
+        return BatchDeleteOutcome(deletedCount = deletedCount, blockedCount = blockedCount)
+    }
+
+    suspend fun archiveCustomersBatch(customerIds: Set<Long>) {
+        if (customerIds.isEmpty()) return
+        val now = System.currentTimeMillis()
+        database.withTransaction {
+            for (customerId in customerIds) {
+                customerDao.setArchived(
+                    id = customerId,
+                    archived = true,
+                    archivedAt = now,
+                    updatedAt = now,
+                )
+            }
         }
     }
 

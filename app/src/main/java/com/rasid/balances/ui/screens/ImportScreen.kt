@@ -9,10 +9,13 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -21,7 +24,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -32,7 +38,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -44,11 +52,23 @@ import com.rasid.balances.ui.components.AppIcons
 import com.rasid.balances.ui.components.BalanceBadge
 import com.rasid.balances.ui.components.EmptyStateCard
 import com.rasid.balances.ui.components.FilterChipPill
+import com.rasid.balances.ui.components.FintechBottomSheet
+import com.rasid.balances.ui.components.FintechCheckCircle
+import com.rasid.balances.ui.components.FintechDialog
+import com.rasid.balances.ui.components.FintechDivider
+import com.rasid.balances.ui.components.FintechInlineTextButton
+import com.rasid.balances.ui.components.FintechProgressSpinner
+import com.rasid.balances.ui.components.FintechSectionTitle
+import com.rasid.balances.ui.components.FintechSegmentedBar
+import com.rasid.balances.ui.components.FintechSwitchRow
+import com.rasid.balances.ui.components.HeroObsidianCard
 import com.rasid.balances.ui.components.LtrPhoneText
+import com.rasid.balances.ui.components.MiuixSearchField
 import com.rasid.balances.ui.components.PrimaryActionButton
 import com.rasid.balances.ui.components.SecondaryActionButton
 import com.rasid.balances.ui.components.StatusPill
 import com.rasid.balances.ui.theme.DesignTokens
+import com.rasid.balances.ui.theme.RasidPalette
 import com.rasid.balances.ui.theme.RasidSemanticColors
 import com.rasid.balances.ui.theme.RasidTypography
 import com.rasid.balances.ui.viewmodel.ImportPreviewFilter
@@ -60,18 +80,7 @@ import com.rasid.balances.util.ImportSkippedRow
 import com.rasid.balances.util.NormalizationUtils
 import com.rasid.balances.util.ParsedCsvCustomer
 import com.rasid.balances.util.RawTableSheet
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.Checkbox
-import top.yukonga.miuix.kmp.basic.HorizontalDivider
-import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
-import top.yukonga.miuix.kmp.basic.SmallTitle
-import top.yukonga.miuix.kmp.basic.TabRow
-import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
-import top.yukonga.miuix.kmp.overlay.OverlayDialog
-import top.yukonga.miuix.kmp.preference.SwitchPreference
+import com.rasid.balances.util.SupportedImportType
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -85,6 +94,7 @@ fun ImportScreen(
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.importState.collectAsState()
+    val settings by viewModel.settings.collectAsState()
     val importBatches by viewModel.importBatches.collectAsState()
     val selectedBatch by viewModel.selectedBatchDetail.collectAsState()
     val batchChanges by viewModel.selectedBatchChanges.collectAsState(initial = emptyList())
@@ -134,62 +144,166 @@ fun ImportScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(DesignTokens.CardGap),
         ) {
-            item(key = "import_hero") {
-                com.rasid.balances.ui.components.HeroCard(
-                    label = "استيراد الأرصدة",
-                    value = "${importBatches.size} عملية",
-                    sub = "آخر العمليات في الأسفل",
-                    pill = "CSV • Excel • PDF",
-                )
-            }
-
             item(key = "import_sources") {
-                AppCard(
-                    isDark = isDark,
-                    onClick = {
-                        documentPicker.launch(
-                            arrayOf(
-                                "text/csv",
-                                "text/comma-separated-values",
-                                "application/csv",
-                                "application/vnd.ms-excel",
-                                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                                "text/plain",
-                                "application/pdf",
-                                "application/octet-stream",
-                            ),
-                        )
-                    },
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(46.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(RasidSemanticColors.primaryBg(isDark)),
-                            contentAlignment = Alignment.Center,
+                val launchPicker = {
+                    documentPicker.launch(
+                        arrayOf(
+                            "text/csv",
+                            "text/comma-separated-values",
+                            "application/csv",
+                            "application/vnd.ms-excel",
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                            "text/plain",
+                            "application/pdf",
+                            "application/octet-stream",
+                        ),
+                    )
+                }
+                HeroObsidianCard(isDark = isDark) {
+                    if (hasLoadedFile || state.isLoading) {
+                        // Compact header bar while importing/mapping so preview & table stay spacious
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(
-                                imageVector = AppIcons.Upload,
-                                contentDescription = null,
-                                tint = RasidSemanticColors.primary(isDark),
-                                modifier = Modifier.size(22.dp),
-                            )
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.14f)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.Upload,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                    Text(
+                                        text = "استيراد ومقارنة الأرصدة",
+                                        style = RasidTypography.cardTitle,
+                                        fontSize = 14.5.sp,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = if (state.isLoading) "جاري قراءة الملف..." else state.sourceFileName.ifEmpty { "ملف جاهز للمقارنة" },
+                                        style = RasidTypography.badge,
+                                        color = Color.White.copy(alpha = 0.72f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .heightIn(min = 38.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(Color.White)
+                                    .semantics { role = Role.Button }
+                                    .clickable { launchPicker() }
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "تغيير الملف",
+                                    style = RasidTypography.badge,
+                                    color = RasidPalette.HeroObsidianStartLight,
+                                )
+                            }
                         }
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(3.dp),
-                        ) {
-                            Text(
-                                text = "اختيار ملف",
-                                style = RasidTypography.cardTitle,
-                            )
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    listOf("CSV", "XLSX", "XLS", "PDF").forEach { fmtLabel ->
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(50))
+                                                .background(Color.White.copy(alpha = 0.12f))
+                                                .padding(horizontal = 9.dp, vertical = 3.dp),
+                                        ) {
+                                            Text(
+                                                text = fmtLabel,
+                                                style = RasidTypography.badge,
+                                                color = Color.White.copy(alpha = 0.9f),
+                                            )
+                                        }
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.12f)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.Upload,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(
+                                    text = "استيراد ومقارنة الأرصدة",
+                                    style = RasidTypography.cardTitle,
+                                    fontSize = 17.sp,
+                                    color = Color.White,
+                                )
+                                Text(
+                                    text = "معاينة الجدول، ربط الأعمدة، وكشف الفروقات بأمان",
+                                    style = RasidTypography.caption,
+                                    color = Color.White.copy(alpha = 0.72f),
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(50))
+                                    .background(Color.White)
+                                    .clickable { launchPicker() }
+                                    .padding(horizontal = 16.dp, vertical = 11.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.FileSpreadsheet,
+                                        contentDescription = null,
+                                        tint = RasidPalette.HeroObsidianStartLight,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text = "اختيار ملف من الجهاز",
+                                        style = RasidTypography.badge,
+                                        fontSize = 13.sp,
+                                        color = RasidPalette.HeroObsidianStartLight,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -201,11 +315,11 @@ fun ImportScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(24.dp),
+                                .padding(26.dp),
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            InfiniteProgressIndicator()
+                            FintechProgressSpinner(isDark = isDark)
                         }
                     }
                 }
@@ -219,7 +333,7 @@ fun ImportScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -239,24 +353,25 @@ fun ImportScreen(
                                         color = RasidSemanticColors.textSecondary(isDark),
                                     )
                                 }
-                                TextButton(
+                                FintechInlineTextButton(
                                     text = "إغلاق",
+                                    color = RasidSemanticColors.oweText(isDark),
                                     onClick = viewModel::clearImportPreview,
                                 )
                             }
 
-                            TabRow(
+                            FintechSegmentedBar(
                                 tabs = listOf(
-                                    "1. الجدول وربط الأعمدة",
+                                    "1. الجدول والأعمدة",
                                     "2. المقارنة (${state.totalCount})",
                                 ),
-                                selectedTabIndex = if (state.step == ImportStep.RAW_TABLE_MAPPING) 0 else 1,
-                                onTabSelected = { idx ->
+                                selectedIndex = if (state.step == ImportStep.RAW_TABLE_MAPPING) 0 else 1,
+                                onSelect = { idx ->
                                     viewModel.setImportStep(
                                         if (idx == 0) ImportStep.RAW_TABLE_MAPPING else ImportStep.COMPARISON_PREVIEW,
                                     )
                                 },
-                                modifier = Modifier.fillMaxWidth(),
+                                isDark = isDark,
                             )
                         }
                     }
@@ -273,10 +388,11 @@ fun ImportScreen(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    .padding(top = 14.dp, bottom = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
@@ -293,14 +409,16 @@ fun ImportScreen(
                                     )
                                 }
                                 Text(
-                                    text = "طابقت البصمة الرقمية استيراداً سابقاً بتاريخ ${timeFmt.format(Date(prior.timestamp))} (${prior.fileName}). الاستيراد الحالي سيضيف ${state.newCount} عميل جديد ويحدّث ${if (state.updateExistingDuplicates) state.duplicateCount else 0} رصيد.",
+                                    text = "طابقت البصمة استيراد ${prior.fileName} (${timeFmt.format(Date(prior.timestamp))}). سيُضاف ${state.newCount} جديد ويُحدّث ${if (state.updateExistingDuplicates) state.duplicateCount else 0}.",
                                     style = RasidTypography.caption,
                                     color = RasidSemanticColors.textPrimary(isDark),
+                                    modifier = Modifier.padding(horizontal = 14.dp),
                                 )
-                                SwitchPreference(
+                                FintechSwitchRow(
+                                    title = "أوافق على إعادة استيراد هذا الملف",
                                     checked = state.allowDuplicateFileReimport,
                                     onCheckedChange = viewModel::setAllowDuplicateFileReimport,
-                                    title = "أوافق على إعادة استيراد هذا الملف",
+                                    isDark = isDark,
                                 )
                             }
                         }
@@ -315,6 +433,7 @@ fun ImportScreen(
                             selectedSheetIndex = state.selectedSheetIndex,
                             headerRowIndex = state.headerRowIndex,
                             columnRoles = state.columnRoles,
+                            isPdf = state.workbook?.sourceType == SupportedImportType.PDF,
                             isDark = isDark,
                             onSelectSheet = viewModel::selectImportSheet,
                             onPickHeaderRow = { showHeaderPicker = true },
@@ -324,6 +443,18 @@ fun ImportScreen(
                 } else {
                     // STEP 2: Comparison & Validation Cards
                     item(key = "preview_summary") {
+                        val effectiveCurrency = state.overrideCurrency?.takeIf { it.isNotBlank() }
+                            ?: state.detectedCurrency?.takeIf { it.isNotBlank() }
+                            ?: settings.defaultCurrency
+                        val currencyOptions = remember(settings.defaultCurrency, state.detectedCurrency, state.overrideCurrency) {
+                            listOfNotNull(
+                                state.detectedCurrency,
+                                settings.defaultCurrency,
+                                "ريال يمني",
+                                "ريال سعودي",
+                                "دولار",
+                            ).map { it.trim() }.filter { it.isNotBlank() }.distinct()
+                        }
                         AppCard(isDark = isDark) {
                             Column(
                                 modifier = Modifier
@@ -336,7 +467,7 @@ fun ImportScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
                                     Column {
-                                        Text("عليهم (سجلات جديدة)", style = RasidTypography.caption, color = RasidSemanticColors.textSecondary(isDark))
+                                        Text("لنا عند العملاء ($effectiveCurrency)", style = RasidTypography.caption, color = RasidSemanticColors.textSecondary(isDark))
                                         Text(
                                             text = NormalizationUtils.formatAbsAmount(state.previewOweTotal),
                                             style = RasidTypography.kpiAmount,
@@ -344,7 +475,7 @@ fun ImportScreen(
                                         )
                                     }
                                     Column(horizontalAlignment = Alignment.End) {
-                                        Text("لهم (سجلات جديدة)", style = RasidTypography.caption, color = RasidSemanticColors.textSecondary(isDark))
+                                        Text("لهم عندنا ($effectiveCurrency)", style = RasidTypography.caption, color = RasidSemanticColors.textSecondary(isDark))
                                         Text(
                                             text = NormalizationUtils.formatAbsAmount(state.previewOwedToTotal),
                                             style = RasidTypography.kpiAmount,
@@ -353,8 +484,32 @@ fun ImportScreen(
                                     }
                                 }
 
+                                FintechDivider(isDark = isDark)
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        text = "عملة الاستيراد",
+                                        style = RasidTypography.badge,
+                                        color = RasidSemanticColors.textSecondary(isDark),
+                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        currencyOptions.forEach { curr ->
+                                            FilterChipPill(
+                                                label = curr,
+                                                selected = curr == effectiveCurrency,
+                                                onClick = { viewModel.setImportOverrideCurrency(curr) },
+                                                isDark = isDark,
+                                            )
+                                        }
+                                    }
+                                }
+
                                 if (state.changedBalanceCount > 0 || state.duplicateCount > 0 || state.phoneChangeCount > 0) {
-                                    HorizontalDivider()
+                                    FintechDivider(isDark = isDark)
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -404,23 +559,29 @@ fun ImportScreen(
 
                     item(key = "preview_controls") {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (state.duplicateWithPhoneFillCount > 0) {
+                            if (state.duplicateWithPhoneFillCount > 0 || state.duplicateCount > 0) {
                                 AppCard(isDark = isDark) {
-                                    SwitchPreference(
-                                        checked = state.fillMissingPhones,
-                                        onCheckedChange = viewModel::setFillMissingPhones,
-                                        title = "استكمال أرقام الهواتف المفقودة (${state.duplicateWithPhoneFillCount})",
-                                    )
-                                }
-                            }
-
-                            if (state.duplicateCount > 0) {
-                                AppCard(isDark = isDark) {
-                                    SwitchPreference(
-                                        checked = state.updateExistingDuplicates,
-                                        onCheckedChange = viewModel::setUpdateExistingDuplicates,
-                                        title = "تحديث أرصدة العملاء المسجلين (${state.duplicateCount})",
-                                    )
+                                    if (state.duplicateWithPhoneFillCount > 0) {
+                                        FintechSwitchRow(
+                                            title = "استكمال الأرقام المفقودة (${state.duplicateWithPhoneFillCount})",
+                                            summary = "حفظ الرقم للعملاء المسجلين بدون هاتف",
+                                            checked = state.fillMissingPhones,
+                                            onCheckedChange = viewModel::setFillMissingPhones,
+                                            isDark = isDark,
+                                        )
+                                    }
+                                    if (state.duplicateWithPhoneFillCount > 0 && state.duplicateCount > 0) {
+                                        FintechDivider(isDark = isDark)
+                                    }
+                                    if (state.duplicateCount > 0) {
+                                        FintechSwitchRow(
+                                            title = "تحديث الأرصدة المسجلة (${state.duplicateCount})",
+                                            summary = "يستبدل الرصيد السابق برصيد الملف الجديد ولا يجمعه فوقه، مع حفظ الفرق",
+                                            checked = state.updateExistingDuplicates,
+                                            onCheckedChange = viewModel::setUpdateExistingDuplicates,
+                                            isDark = isDark,
+                                        )
+                                    }
                                 }
                             }
 
@@ -453,14 +614,16 @@ fun ImportScreen(
                                 }
 
                                 if (state.filter != ImportPreviewFilter.UNREADABLE) {
-                                    TextButton(
-                                        text = if (state.selectedCount == state.newCount && state.newCount > 0) {
-                                            "إلغاء الجديد"
+                                    val selectedNewCount = state.previewItems.count { !it.isDuplicate && it.selectedForImport }
+                                    FintechInlineTextButton(
+                                        text = if (selectedNewCount == state.newCount && state.newCount > 0) {
+                                            "إلغاء"
                                         } else {
                                             "تحديد الجديد"
                                         },
+                                        color = RasidSemanticColors.primary(isDark),
                                         onClick = {
-                                            viewModel.selectAllNewInPreview(state.selectedCount < state.newCount)
+                                            viewModel.selectAllNewInPreview(selectedNewCount < state.newCount)
                                         },
                                     )
                                 }
@@ -499,15 +662,15 @@ fun ImportScreen(
                     item(key = "preview_empty") {
                         EmptyStateCard(
                             icon = AppIcons.FileSpreadsheet,
-                            title = "اختر ملف CSV أو Excel أو PDF لمعاينة الجدول واستيراده بأمان",
+                            title = "اختر ملف CSV أو Excel أو PDF للاستيراد",
                             isDark = isDark,
                         )
                     }
                 } else {
                     item(key = "history_title") {
-                        SmallTitle(
-                            text = "سجل الاستيرادات والمقارنات (${importBatches.size})",
-                            insideMargin = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                        FintechSectionTitle(
+                            title = "سجل الاستيرادات والمقارنات (${importBatches.size})",
+                            isDark = isDark,
                         )
                     }
                     items(importBatches, key = { "batch_${it.id}" }) { batch ->
@@ -578,9 +741,10 @@ fun ImportScreen(
         } else {
             "العمود ${colBeingEdited + 1}"
         }
-        OverlayDialog(
+        FintechDialog(
             show = true,
             title = "تعيين دور العمود: ${headerPreviewText.ifBlank { "#${colBeingEdited + 1}" }}",
+            isDark = isDark,
             onDismissRequest = { editingColumnIndex = null },
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -624,9 +788,10 @@ fun ImportScreen(
 
     // Header Row Selector Dialog
     if (showHeaderPicker && activeSheet != null) {
-        OverlayDialog(
+        FintechDialog(
             show = true,
             title = "تحديد صف عناوين الأعمدة",
+            isDark = isDark,
             onDismissRequest = { showHeaderPicker = false },
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -647,7 +812,7 @@ fun ImportScreen(
                     Text("جدول بدون صف ترويسة", style = RasidTypography.body)
                     if (state.headerRowIndex < 0) Text("✓", color = RasidSemanticColors.primary(isDark))
                 }
-                activeSheet.rows.take(12).forEachIndexed { idx, row ->
+                activeSheet.rows.take(25).forEachIndexed { idx, row ->
                     val selected = state.headerRowIndex == idx
                     Row(
                         modifier = Modifier
@@ -692,33 +857,34 @@ fun ImportScreen(
     }
 
     // Rollback Confirmation Dialog
-    OverlayDialog(
+    FintechDialog(
         show = rollbackCandidate != null,
         title = "التراجع عن آخر عملية استيراد",
         summary = lastRollbackCandidate?.let { b ->
             "سيتم إرجاع قاعدة البيانات إلى حالتها الدقيقة قبل استيراد \"${b.fileName}\": حذف ${b.insertedCount} سجل جديد واستعادة أرصدة ${b.updatedCount + b.phonesAddedCount} سجل ضمن معاملة واحدة."
         },
+        isDark = isDark,
         onDismissRequest = { rollbackCandidate = null },
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            TextButton(
+            SecondaryActionButton(
                 text = "إلغاء",
+                isDark = isDark,
                 onClick = { rollbackCandidate = null },
                 modifier = Modifier.weight(1f),
             )
-            TextButton(
+            SecondaryActionButton(
                 text = "تأكيد التراجع",
+                isDark = isDark,
+                containerColor = RasidSemanticColors.oweBg(isDark),
+                textColor = RasidSemanticColors.oweText(isDark),
                 onClick = {
                     rollbackCandidate?.let { viewModel.rollbackLatestImportBatch(it.id) }
                     rollbackCandidate = null
                 },
-                colors = ButtonDefaults.textButtonColors(
-                    color = RasidSemanticColors.oweBg(isDark),
-                    textColor = RasidSemanticColors.oweText(isDark),
-                ),
                 modifier = Modifier.weight(1f),
             )
         }
@@ -732,6 +898,7 @@ private fun RawTableMappingSection(
     selectedSheetIndex: Int,
     headerRowIndex: Int,
     columnRoles: Map<Int, ColumnRole>,
+    isPdf: Boolean,
     isDark: Boolean,
     onSelectSheet: (Int) -> Unit,
     onPickHeaderRow: () -> Unit,
@@ -739,6 +906,15 @@ private fun RawTableMappingSection(
 ) {
     val horizScroll = rememberScrollState()
     val colCount = sheet.columnCount.coerceAtLeast(1)
+    val colWidths = remember(colCount, columnRoles) {
+        List(colCount) { colIdx ->
+            when (columnRoles[colIdx] ?: ColumnRole.IGNORE) {
+                ColumnRole.NAME, ColumnRole.NOTES -> 144.dp
+                ColumnRole.PHONE -> 128.dp
+                else -> 116.dp
+            }
+        }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (sheetNames.size > 1) {
@@ -766,31 +942,59 @@ private fun RawTableMappingSection(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("معاينة الجدول الأصلي وربط الأعمدة", style = RasidTypography.sectionHeader)
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "اضغط على أي عمود لتعديل دوره قبل المقارنة (${sheet.rows.size} صفاً)",
+                            text = if (isPdf) "جدول PDF المستخرج — تحقق من الأعمدة" else "معاينة الجدول الأصلي وربط الأعمدة",
+                            style = RasidTypography.sectionHeader,
+                        )
+                        Text(
+                            text = if (sheet.rows.size > 40) {
+                                "أول 40 من أصل ${sheet.rows.size} صفاً • اضغط العمود للتعديل"
+                            } else {
+                                "اضغط العمود للتعديل (${sheet.rows.size} صفاً)"
+                            },
                             style = RasidTypography.caption,
                             color = RasidSemanticColors.textSecondary(isDark),
                         )
                     }
-                    StatusPill(
-                        text = if (headerRowIndex >= 0 && headerRowIndex in sheet.rows.indices) {
-                            "الترويسة: سطر ${sheet.rows[headerRowIndex].rowNumber}"
-                        } else {
-                            "بدون ترويسة"
-                        },
-                        textColor = RasidSemanticColors.primary(isDark),
-                        backgroundColor = RasidSemanticColors.primaryBg(isDark),
-                        modifier = Modifier.clickable(onClick = onPickHeaderRow),
-                    )
+                    Row(
+                        modifier = Modifier
+                            .heightIn(min = 38.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(RasidSemanticColors.primaryBg(isDark))
+                            .semantics { role = Role.Button }
+                            .clickable(onClick = onPickHeaderRow)
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.Edit,
+                            contentDescription = null,
+                            tint = RasidSemanticColors.primary(isDark),
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Text(
+                            text = if (headerRowIndex >= 0 && headerRowIndex in sheet.rows.indices) {
+                                "الترويسة: سطر ${sheet.rows[headerRowIndex].rowNumber}"
+                            } else {
+                                "بدون ترويسة"
+                            },
+                            style = RasidTypography.badge,
+                            color = RasidSemanticColors.primary(isDark),
+                        )
+                    }
                 }
 
-                // Horizontally scrollable spreadsheet grid
+                // Horizontally scrollable spreadsheet grid inside a crisp bordered frame
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(horizScroll),
+                        .clip(RoundedCornerShape(14.dp))
+                        .border(0.75.dp, RasidSemanticColors.border(isDark), RoundedCornerShape(14.dp))
+                        .background(RasidSemanticColors.subSurface(isDark).copy(alpha = 0.5f))
+                        .horizontalScroll(horizScroll)
+                        .padding(8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     // Column role selector header bar
@@ -809,32 +1013,64 @@ private fun RawTableMappingSection(
                         for (colIdx in 0 until colCount) {
                             val role = columnRoles[colIdx] ?: ColumnRole.IGNORE
                             val isAssigned = role != ColumnRole.IGNORE
+                            val (pillBg, pillText, pillBorder) = when (role) {
+                                ColumnRole.IGNORE -> Triple(
+                                    RasidSemanticColors.cardSurface(isDark),
+                                    RasidSemanticColors.textSecondary(isDark),
+                                    RasidSemanticColors.border(isDark),
+                                )
+                                ColumnRole.DEBIT -> Triple(
+                                    RasidSemanticColors.oweBg(isDark),
+                                    RasidSemanticColors.oweText(isDark),
+                                    RasidSemanticColors.oweText(isDark).copy(alpha = 0.45f),
+                                )
+                                ColumnRole.CREDIT -> Triple(
+                                    RasidSemanticColors.owedToBg(isDark),
+                                    RasidSemanticColors.owedToText(isDark),
+                                    RasidSemanticColors.owedToText(isDark).copy(alpha = 0.45f),
+                                )
+                                else -> Triple(
+                                    RasidSemanticColors.primaryBg(isDark),
+                                    RasidSemanticColors.primary(isDark),
+                                    RasidSemanticColors.primary(isDark).copy(alpha = 0.55f),
+                                )
+                            }
                             Column(
                                 modifier = Modifier
-                                    .width(126.dp)
+                                    .width(colWidths[colIdx])
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(
-                                        if (isAssigned) RasidSemanticColors.primaryBg(isDark) else RasidSemanticColors.subSurface(isDark),
-                                    )
+                                    .background(pillBg)
                                     .border(
-                                        width = 0.8.dp,
-                                        color = if (isAssigned) RasidSemanticColors.primary(isDark) else RasidSemanticColors.border(isDark),
+                                        width = if (isAssigned) 1.dp else 0.75.dp,
+                                        color = pillBorder,
                                         shape = RoundedCornerShape(10.dp),
                                     )
                                     .clickable { onEditColumn(colIdx) }
-                                    .padding(horizontal = 8.dp, vertical = 7.dp),
+                                    .padding(horizontal = 9.dp, vertical = 7.dp),
                                 verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
-                                Text(
-                                    text = "عمود ${colIdx + 1}",
-                                    style = RasidTypography.badge,
-                                    color = RasidSemanticColors.textMuted(isDark),
-                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = "عمود ${colIdx + 1}",
+                                        style = RasidTypography.badge,
+                                        color = RasidSemanticColors.textMuted(isDark),
+                                    )
+                                    Icon(
+                                        imageVector = AppIcons.ChevronDown,
+                                        contentDescription = null,
+                                        tint = pillText,
+                                        modifier = Modifier.size(12.dp),
+                                    )
+                                }
                                 Text(
                                     text = role.label,
                                     style = RasidTypography.badge,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (isAssigned) RasidSemanticColors.primary(isDark) else RasidSemanticColors.textSecondary(isDark),
+                                    color = pillText,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -842,18 +1078,21 @@ private fun RawTableMappingSection(
                         }
                     }
 
-                    HorizontalDivider()
+                    FintechDivider(isDark = isDark)
 
                     // Raw rows preview (first 40 rows for instant smooth rendering)
                     sheet.rows.take(40).forEachIndexed { rIdx, row ->
                         val isHdr = rIdx == headerRowIndex
+                        val zebraBg = when {
+                            isHdr -> RasidSemanticColors.primaryBg(isDark)
+                            rIdx % 2 == 1 -> RasidSemanticColors.cardSurface(isDark).copy(alpha = 0.65f)
+                            else -> Color.Transparent
+                        }
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(
-                                    if (isHdr) RasidSemanticColors.primaryBg(isDark) else Color.Transparent,
-                                )
-                                .padding(vertical = 4.dp),
+                                .background(zebraBg)
+                                .padding(vertical = 5.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -869,10 +1108,18 @@ private fun RawTableMappingSection(
                             }
                             for (colIdx in 0 until colCount) {
                                 val cellVal = row.cells.getOrNull(colIdx).orEmpty()
+                                val role = columnRoles[colIdx] ?: ColumnRole.IGNORE
+                                val cellHighlight = if (!isHdr && role != ColumnRole.IGNORE) {
+                                    RasidSemanticColors.primary(isDark).copy(alpha = 0.04f)
+                                } else {
+                                    Color.Transparent
+                                }
                                 Box(
                                     modifier = Modifier
-                                        .width(126.dp)
-                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                        .width(colWidths[colIdx])
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(cellHighlight)
+                                        .padding(horizontal = 7.dp, vertical = 2.dp),
                                 ) {
                                     Text(
                                         text = cellVal.ifEmpty { "—" },
@@ -888,7 +1135,7 @@ private fun RawTableMappingSection(
                     }
                     if (sheet.rows.size > 40) {
                         Text(
-                            text = "... و ${sheet.rows.size - 40} صفاً إضافياً ستتم معالجتها عند المقارنة",
+                            text = "أول 40 من أصل ${sheet.rows.size} صفاً — يُعالج الباقي تلقائياً عند المقارنة",
                             style = RasidTypography.caption,
                             color = RasidSemanticColors.textMuted(isDark),
                             modifier = Modifier.padding(8.dp),
@@ -980,18 +1227,21 @@ private fun PreviewRowCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Checkbox(
-                state = if (item.selectedForImport) ToggleableState.On else ToggleableState.Off,
-                onClick = if (canToggle) onToggle else null,
+            FintechCheckCircle(
+                checked = item.selectedForImport,
+                onToggle = if (canToggle) onToggle else null,
+                isDark = isDark,
                 enabled = canToggle,
             )
 
+            @OptIn(ExperimentalLayoutApi::class)
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 // Level 1: Row Number + Customer Name
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -1004,15 +1254,16 @@ private fun PreviewRowCard(
                         text = item.name,
                         style = RasidTypography.cardTitle,
                         fontSize = 14.5.sp,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
                 }
 
                 // Level 2: Comparison / Match Reason & Delta
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     if (item.previousBalance != null) {
                         Text(
@@ -1049,9 +1300,9 @@ private fun PreviewRowCard(
                 }
 
                 // Level 3: Phone + Phone Change Warning + Include/Exclude Status
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     if (item.phone.isNotEmpty()) {
                         LtrPhoneText(phone = item.phone, fontSizeSp = 11.5f)
@@ -1181,9 +1432,23 @@ private fun BatchComparisonSheet(
     onRequestRollback: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    OverlayBottomSheet(
+    var searchQuery by remember(batch.id) { mutableStateOf("") }
+    val normalizedQuery = remember(searchQuery) { NormalizationUtils.normalizeSearchText(searchQuery) }
+    val filteredChanges = remember(changes, normalizedQuery, searchQuery) {
+        if (searchQuery.isBlank()) {
+            changes
+        } else {
+            changes.filter {
+                NormalizationUtils.normalizeSearchText(it.customerName).contains(normalizedQuery) ||
+                    it.customerName.contains(searchQuery.trim(), ignoreCase = true)
+            }
+        }
+    }
+
+    FintechBottomSheet(
         show = show,
         title = "تفاصيل دفعة الاستيراد",
+        isDark = isDark,
         onDismissRequest = onDismiss,
     ) {
         Column(
@@ -1205,7 +1470,7 @@ private fun BatchComparisonSheet(
                         style = RasidTypography.caption,
                         color = RasidSemanticColors.textSecondary(isDark),
                     )
-                    HorizontalDivider()
+                    FintechDivider(isDark = isDark)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1250,17 +1515,30 @@ private fun BatchComparisonSheet(
                     isDark = isDark,
                 )
             } else {
+                MiuixSearchField(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    placeholder = "بحث بالاسم في سجلات الدفعة...",
+                    isDark = isDark,
+                )
                 Text(
-                    text = "السجلات المتأثرة (${changes.size})",
+                    text = "السجلات المتأثرة (${filteredChanges.size})",
                     style = RasidTypography.sectionHeader,
                 )
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f, fill = false),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(changes, key = { it.id }) { ch ->
+                if (filteredChanges.isEmpty()) {
+                    EmptyStateCard(
+                        icon = AppIcons.Search,
+                        title = "لا توجد نتائج مطابقة للبحث",
+                        isDark = isDark,
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(filteredChanges, key = { it.id }) { ch ->
                         val (label, textColor, bgColor) = when (ch.changeType) {
                             "INCREASED" -> Triple("▲ +${NormalizationUtils.formatAbsAmount(ch.deltaAmount)}", RasidSemanticColors.oweText(isDark), RasidSemanticColors.oweBg(isDark))
                             "DECREASED" -> Triple("▼ -${NormalizationUtils.formatAbsAmount(ch.deltaAmount)}", RasidSemanticColors.owedToText(isDark), RasidSemanticColors.owedToBg(isDark))
@@ -1288,6 +1566,7 @@ private fun BatchComparisonSheet(
                                 StatusPill(text = label, textColor = textColor, backgroundColor = bgColor)
                             }
                         }
+                    }
                     }
                 }
             }

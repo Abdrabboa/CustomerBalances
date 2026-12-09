@@ -1,10 +1,21 @@
 package com.rasid.balances.ui.theme
 
+import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -14,13 +25,6 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.sp
 import com.rasid.balances.R
 import com.rasid.balances.data.prefs.AppThemeMode
-import top.yukonga.miuix.kmp.theme.ColorSchemeMode
-import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.theme.TextStyles
-import top.yukonga.miuix.kmp.theme.ThemeController
-import top.yukonga.miuix.kmp.theme.darkColorScheme
-import top.yukonga.miuix.kmp.theme.defaultTextStyles
-import top.yukonga.miuix.kmp.theme.lightColorScheme
 
 val ThmanyahSansFontFamily = FontFamily(
     Font(R.font.thmanyahsans_light, FontWeight.Light),
@@ -36,16 +40,16 @@ val ThmanyahSansFontFamily = FontFamily(
 object RasidTypography {
     val heroAmount = TextStyle(
         fontFamily = ThmanyahSansFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 24.sp,
-        lineHeight = 30.sp,
+        fontWeight = FontWeight.Black,
+        fontSize = 29.sp,
+        lineHeight = 35.sp,
         fontFeatureSettings = "tnum",
     )
 
     val kpiAmount = TextStyle(
         fontFamily = ThmanyahSansFontFamily,
         fontWeight = FontWeight.Bold,
-        fontSize = 18.sp,
+        fontSize = 18.5.sp,
         lineHeight = 24.sp,
         fontFeatureSettings = "tnum",
     )
@@ -68,8 +72,8 @@ object RasidTypography {
     val sectionHeader = TextStyle(
         fontFamily = ThmanyahSansFontFamily,
         fontWeight = FontWeight.Bold,
-        fontSize = 13.5.sp,
-        lineHeight = 18.sp,
+        fontSize = 14.sp,
+        lineHeight = 19.sp,
     )
 
     val body = TextStyle(
@@ -82,20 +86,28 @@ object RasidTypography {
     val caption = TextStyle(
         fontFamily = ThmanyahSansFontFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 13.sp,
+        fontSize = 12.sp,
         lineHeight = 16.sp,
     )
 
     val badge = TextStyle(
         fontFamily = ThmanyahSansFontFamily,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 13.sp,
-        lineHeight = 14.sp,
+        fontSize = 11.5.sp,
+        lineHeight = 15.sp,
     )
 }
 
+private val LocalRasidPrimaryLight = compositionLocalOf { RasidPalette.Primary }
+private val LocalRasidPrimaryDark = compositionLocalOf { RasidPalette.PrimaryDark }
+
 object RasidSemanticColors {
-    fun primary(isDark: Boolean): Color = if (isDark) RasidPalette.PrimaryDark else RasidPalette.Primary
+    @Composable
+    @ReadOnlyComposable
+    fun primary(isDark: Boolean): Color = if (isDark) LocalRasidPrimaryDark.current else LocalRasidPrimaryLight.current
+
+    @Composable
+    @ReadOnlyComposable
     fun primaryBg(isDark: Boolean): Color = primary(isDark).copy(alpha = if (isDark) 0.18f else 0.11f)
 
     // Debit ("عليه") -> Red
@@ -116,7 +128,12 @@ object RasidSemanticColors {
         alpha = if (isDark) 0.18f else 0.14f,
     )
 
+    @Composable
+    @ReadOnlyComposable
     fun infoText(isDark: Boolean): Color = primary(isDark)
+
+    @Composable
+    @ReadOnlyComposable
     fun infoBg(isDark: Boolean): Color = primaryBg(isDark)
 
     fun whatsAppBg(isDark: Boolean): Color = RasidPalette.WhatsAppGreen.copy(alpha = if (isDark) 0.20f else 0.12f)
@@ -140,86 +157,79 @@ fun isAppInDarkTheme(mode: AppThemeMode): Boolean {
     }
 }
 
-private fun buildThmanyahTextStyles(): TextStyles {
-    val base = defaultTextStyles()
-    return base.copy(
-        main = base.main.copy(fontFamily = ThmanyahSansFontFamily),
-        paragraph = base.paragraph.copy(fontFamily = ThmanyahSansFontFamily),
-        body1 = base.body1.copy(fontFamily = ThmanyahSansFontFamily),
-        body2 = base.body2.copy(fontFamily = ThmanyahSansFontFamily),
-        button = base.button.copy(fontFamily = ThmanyahSansFontFamily, fontWeight = FontWeight.SemiBold),
-        footnote1 = base.footnote1.copy(fontFamily = ThmanyahSansFontFamily),
-        footnote2 = base.footnote2.copy(fontFamily = ThmanyahSansFontFamily),
-        headline1 = base.headline1.copy(fontFamily = ThmanyahSansFontFamily, fontWeight = FontWeight.Bold),
-        headline2 = base.headline2.copy(fontFamily = ThmanyahSansFontFamily, fontWeight = FontWeight.Bold),
-        subtitle = base.subtitle.copy(fontFamily = ThmanyahSansFontFamily, fontWeight = FontWeight.SemiBold),
-        title1 = base.title1.copy(fontFamily = ThmanyahSansFontFamily, fontWeight = FontWeight.Bold),
-        title2 = base.title2.copy(fontFamily = ThmanyahSansFontFamily, fontWeight = FontWeight.Bold),
-        title3 = base.title3.copy(fontFamily = ThmanyahSansFontFamily, fontWeight = FontWeight.Bold),
-        title4 = base.title4.copy(fontFamily = ThmanyahSansFontFamily, fontWeight = FontWeight.Bold),
+private fun buildMaterial3Typography(): Typography {
+    val base = Typography()
+    return Typography(
+        displayLarge = base.displayLarge.copy(fontFamily = ThmanyahSansFontFamily, fontWeight = FontWeight.Black),
+        displayMedium = base.displayMedium.copy(fontFamily = ThmanyahSansFontFamily, fontWeight = FontWeight.Bold),
+        displaySmall = base.displaySmall.copy(fontFamily = ThmanyahSansFontFamily, fontWeight = FontWeight.Bold),
+        headlineLarge = base.headlineLarge.copy(fontFamily = ThmanyahSansFontFamily, fontWeight = FontWeight.Bold),
+        headlineMedium = base.headlineMedium.copy(fontFamily = ThmanyahSansFontFamily, fontWeight = FontWeight.Bold),
+        headlineSmall = base.headlineSmall.copy(fontFamily = ThmanyahSansFontFamily, fontWeight = FontWeight.Bold),
+        titleLarge = base.titleLarge.copy(fontFamily = ThmanyahSansFontFamily, fontWeight = FontWeight.Bold),
+        titleMedium = base.titleMedium.copy(fontFamily = ThmanyahSansFontFamily, fontWeight = FontWeight.Bold),
+        titleSmall = base.titleSmall.copy(fontFamily = ThmanyahSansFontFamily, fontWeight = FontWeight.SemiBold),
+        bodyLarge = base.bodyLarge.copy(fontFamily = ThmanyahSansFontFamily),
+        bodyMedium = base.bodyMedium.copy(fontFamily = ThmanyahSansFontFamily),
+        bodySmall = base.bodySmall.copy(fontFamily = ThmanyahSansFontFamily),
+        labelLarge = base.labelLarge.copy(fontFamily = ThmanyahSansFontFamily, fontWeight = FontWeight.SemiBold),
+        labelMedium = base.labelMedium.copy(fontFamily = ThmanyahSansFontFamily, fontWeight = FontWeight.SemiBold),
+        labelSmall = base.labelSmall.copy(fontFamily = ThmanyahSansFontFamily, fontWeight = FontWeight.Medium),
     )
 }
 
-private val RasidLightColors = lightColorScheme().copy(
+private val RasidLightColorScheme = lightColorScheme(
     primary = RasidPalette.Primary,
     onPrimary = Color.White,
-    primaryVariant = Color(0xFF384B5F),
-    onPrimaryVariant = Color.White,
-    primaryContainer = Color(0xFFE8ECF0),
-    onPrimaryContainer = Color(0xFF2E4054),
+    primaryContainer = Color(0xFFE6F0FD),
+    onPrimaryContainer = Color(0xFF164A9A),
+    secondary = RasidPalette.HeroObsidianStartLight,
+    onSecondary = Color.White,
+    secondaryContainer = RasidPalette.SurfaceMutedLight,
+    onSecondaryContainer = RasidPalette.TextPrimaryLight,
     error = RasidPalette.Debit,
     onError = Color.White,
-    errorContainer = Color(0xFFF5E9E9),
-    onErrorContainer = Color(0xFF7D3E3E),
+    errorContainer = Color(0xFFFCEAED),
+    onErrorContainer = Color(0xFFA02436),
     background = RasidPalette.BackgroundLight,
     onBackground = RasidPalette.TextPrimaryLight,
-    onBackgroundVariant = RasidPalette.TextSecondaryLight,
     surface = RasidPalette.BackgroundLight,
     onSurface = RasidPalette.TextPrimaryLight,
-    surfaceVariant = RasidPalette.CardLight,
-    onSurfaceSecondary = RasidPalette.TextSecondaryLight,
-    onSurfaceVariantSummary = RasidPalette.TextSecondaryLight,
-    onSurfaceVariantActions = RasidPalette.TextMutedLight,
+    surfaceVariant = RasidPalette.SurfaceMutedLight,
+    onSurfaceVariant = RasidPalette.TextSecondaryLight,
     surfaceContainer = RasidPalette.CardLight,
-    onSurfaceContainer = RasidPalette.TextPrimaryLight,
-    onSurfaceContainerVariant = RasidPalette.TextSecondaryLight,
+    surfaceContainerLow = RasidPalette.BackgroundLight,
     surfaceContainerHigh = RasidPalette.SurfaceMutedLight,
-    onSurfaceContainerHigh = RasidPalette.TextPrimaryLight,
-    surfaceContainerHighest = Color(0xFFE6E3DC),
-    onSurfaceContainerHighest = RasidPalette.TextPrimaryLight,
+    surfaceContainerHighest = Color(0xFFE4E8F1),
     outline = RasidPalette.BorderLight,
-    dividerLine = RasidPalette.BorderLight,
+    outlineVariant = RasidPalette.BorderLight,
 )
 
-private val RasidDarkColors = darkColorScheme().copy(
+private val RasidDarkColorScheme = darkColorScheme(
     primary = RasidPalette.PrimaryDark,
-    onPrimary = Color(0xFF16202B),
-    primaryVariant = RasidPalette.Primary,
-    onPrimaryVariant = Color.White,
-    primaryContainer = Color(0xFF29323C),
-    onPrimaryContainer = Color(0xFFD5DFEA),
+    onPrimary = Color(0xFF0A1D3D),
+    primaryContainer = Color(0xFF183159),
+    onPrimaryContainer = Color(0xFFD1E4FF),
+    secondary = RasidPalette.TextPrimaryDark,
+    onSecondary = RasidPalette.BackgroundDark,
+    secondaryContainer = RasidPalette.SurfaceMutedDark,
+    onSecondaryContainer = RasidPalette.TextPrimaryDark,
     error = RasidPalette.DebitDark,
     onError = Color(0xFF3E0A14),
-    errorContainer = Color(0xFF3A2526),
-    onErrorContainer = Color(0xFFEBCACA),
+    errorContainer = Color(0xFF421A22),
+    onErrorContainer = Color(0xFFFFD6DC),
     background = RasidPalette.BackgroundDark,
     onBackground = RasidPalette.TextPrimaryDark,
-    onBackgroundVariant = RasidPalette.TextSecondaryDark,
     surface = RasidPalette.BackgroundDark,
     onSurface = RasidPalette.TextPrimaryDark,
-    surfaceVariant = RasidPalette.CardDark,
-    onSurfaceSecondary = RasidPalette.TextSecondaryDark,
-    onSurfaceVariantSummary = RasidPalette.TextSecondaryDark,
-    onSurfaceVariantActions = RasidPalette.TextMutedDark,
+    surfaceVariant = RasidPalette.SurfaceMutedDark,
+    onSurfaceVariant = RasidPalette.TextSecondaryDark,
     surfaceContainer = RasidPalette.CardDark,
-    onSurfaceContainer = RasidPalette.TextPrimaryDark,
-    onSurfaceContainerVariant = RasidPalette.TextSecondaryDark,
+    surfaceContainerLow = RasidPalette.BackgroundDark,
     surfaceContainerHigh = RasidPalette.SurfaceMutedDark,
-    onSurfaceContainerHigh = RasidPalette.TextPrimaryDark,
-    surfaceContainerHighest = Color(0xFF303236),
-    onSurfaceContainerHighest = RasidPalette.TextPrimaryDark,
+    surfaceContainerHighest = Color(0xFF2B3242),
     outline = RasidPalette.BorderDark,
-    dividerLine = RasidPalette.BorderDark,
+    outlineVariant = RasidPalette.BorderDark,
 )
 
 @Composable
@@ -227,28 +237,29 @@ fun RasidAppTheme(
     themeMode: AppThemeMode,
     content: @Composable () -> Unit,
 ) {
+    val context = LocalContext.current
     val isDark = isAppInDarkTheme(themeMode)
-    val textStyles = remember { buildThmanyahTextStyles() }
+    val typography = remember { buildMaterial3Typography() }
+    val useMonet = themeMode == AppThemeMode.MONET && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val monetSchemeLight = if (useMonet) dynamicLightColorScheme(context) else null
+    val monetSchemeDark = if (useMonet) dynamicDarkColorScheme(context) else null
+    val colorScheme = when {
+        useMonet && isDark -> monetSchemeDark!!
+        useMonet -> monetSchemeLight!!
+        isDark -> RasidDarkColorScheme
+        else -> RasidLightColorScheme
+    }
 
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-        if (themeMode == AppThemeMode.MONET) {
-            val controller = remember {
-                ThemeController(
-                    colorSchemeMode = ColorSchemeMode.MonetSystem,
-                    keyColor = RasidPalette.Primary,
-                )
-            }
-            MiuixTheme(
-                controller = controller,
-                textStyles = textStyles,
-                content = content,
-            )
-        } else {
-            MiuixTheme(
-                colors = if (isDark) RasidDarkColors else RasidLightColors,
-                textStyles = textStyles,
-                content = content,
-            )
-        }
+    CompositionLocalProvider(
+        LocalLayoutDirection provides LayoutDirection.Rtl,
+        LocalContentColor provides RasidSemanticColors.textPrimary(isDark),
+        LocalRasidPrimaryLight provides (monetSchemeLight?.primary ?: RasidPalette.Primary),
+        LocalRasidPrimaryDark provides (monetSchemeDark?.primary ?: RasidPalette.PrimaryDark),
+    ) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = typography,
+            content = content,
+        )
     }
 }

@@ -3,16 +3,21 @@ package com.rasid.balances
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,7 +26,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -29,28 +44,45 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.rasid.balances.ui.components.AppUpdateDialog
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.compose.ui.semantics.Role
+import com.rasid.balances.automation.AutomationMode
 import com.rasid.balances.data.local.CustomerEntity
+import com.rasid.balances.ui.components.AnalyticsDashboardSheet
 import com.rasid.balances.ui.components.AppFormField
 import com.rasid.balances.ui.components.AppIcons
 import com.rasid.balances.ui.components.ContactMatchSheet
+import com.rasid.balances.ui.components.FilterChipPill
+import com.rasid.balances.ui.components.FintechDialog
+import com.rasid.balances.ui.components.FintechFloatingNavBar
 import com.rasid.balances.ui.components.FloatingToastOverlay
-import com.rasid.balances.ui.components.LiquidGlassFloatingNavBar
+import com.rasid.balances.ui.components.HeaderCircleIconButton
 import com.rasid.balances.ui.components.LiquidNavTab
+import com.rasid.balances.ui.components.SecondaryActionButton
+import com.rasid.balances.ui.screens.CustomerModalsHost
 import com.rasid.balances.ui.screens.CustomersScreen
 import com.rasid.balances.ui.screens.HomeScreen
-import com.rasid.balances.ui.screens.CustomerEditorSheet
-import com.rasid.balances.ui.components.AnalyticsDashboardSheet
 import com.rasid.balances.ui.screens.ImportScreen
+import com.rasid.balances.ui.screens.MessagingModalsHost
 import com.rasid.balances.ui.screens.MessagingScreen
+import com.rasid.balances.ui.screens.NotificationsScreen
 import com.rasid.balances.ui.screens.SettingsScreen
+import com.rasid.balances.ui.screens.TemplatesManagerSheet
+import com.rasid.balances.ui.theme.DesignTokens
 import com.rasid.balances.ui.theme.RasidAppTheme
+import com.rasid.balances.ui.theme.RasidPalette
 import com.rasid.balances.ui.theme.RasidSemanticColors
 import com.rasid.balances.ui.theme.RasidTypography
 import com.rasid.balances.ui.theme.isAppInDarkTheme
@@ -58,23 +90,6 @@ import com.rasid.balances.ui.viewmodel.CustomerFilterTab
 import com.rasid.balances.ui.viewmodel.MainViewModel
 import com.rasid.balances.util.PermissionHelper
 import kotlinx.coroutines.flow.MutableStateFlow
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.FloatingActionButton
-import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.basic.ListPopupColumn
-import top.yukonga.miuix.kmp.basic.PopupPositionProvider
-import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.basic.SmallTopAppBar
-import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.blur.isRuntimeShaderSupported
-import top.yukonga.miuix.kmp.blur.layerBackdrop
-import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
-import top.yukonga.miuix.kmp.overlay.OverlayDialog
-import top.yukonga.miuix.kmp.overlay.OverlayListPopup
-import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.utils.MiuixPopupUtils
 
 class MainActivity : ComponentActivity() {
 
@@ -109,12 +124,6 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            !PermissionHelper.hasNotificationPermission(this)
-        ) {
-            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
-
         if (savedInstanceState == null &&
             (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
         ) {
@@ -126,24 +135,82 @@ class MainActivity : ComponentActivity() {
         setContent {
             val settings by viewModel.settings.collectAsState()
             val stats by viewModel.customerStats.collectAsState()
-            val contactMatchState by viewModel.contactMatchState.collectAsState()
-            val floatingToast by viewModel.floatingToast.collectAsState()
+            val availableCurrencies by viewModel.availableCurrencies.collectAsState()
+            val activeStatsCurrency by viewModel.activeStatsCurrency.collectAsState()
+            val allCustomers by viewModel.allCustomers.collectAsState()
+            val templates by viewModel.templates.collectAsState()
+            val sendLogs by viewModel.sendLogs.collectAsState()
             val importBatches by viewModel.importBatches.collectAsState()
+            val contactMatchState by viewModel.contactMatchState.collectAsState()
+            val selectedMessagingMode by viewModel.selectedMessagingMode.collectAsState()
+            val floatingToast by viewModel.floatingToast.collectAsState()
+            val updateState by viewModel.updateState.collectAsState()
             val incomingCsvEvent by incomingCsvUriFlow.collectAsState()
             val isDark = isAppInDarkTheme(settings.themeMode)
+            val lifecycleOwner = LocalLifecycleOwner.current
 
+            val showCompanyOnboarding = settings.companyName.isBlank() && !settings.hasPromptedCompany
+            var hasRequestedNotifPermission by rememberSaveable { mutableStateOf(false) }
+
+            DisposableEffect(lifecycleOwner) {
+                val observer = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_RESUME) {
+                        viewModel.recheckInstallPermissionAndLaunch()
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+            }
+
+            LaunchedEffect(showCompanyOnboarding) {
+                if (!showCompanyOnboarding &&
+                    !hasRequestedNotifPermission &&
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    !PermissionHelper.hasNotificationPermission(this@MainActivity)
+                ) {
+                    hasRequestedNotifPermission = true
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+                if (!showCompanyOnboarding) {
+                    viewModel.checkForAppUpdates(manual = false)
+                }
+            }
+
+            // Default start screen = 0 ("الرئيسية")
             var selectedTab by rememberSaveable { mutableIntStateOf(0) }
-            var showEditorSheet by remember { mutableStateOf(false) }
-            var editingCustomer by remember { mutableStateOf<CustomerEntity?>(null) }
-            var showAnalyticsSheet by remember { mutableStateOf(false) }
-            var showTemplatesSheet by remember { mutableStateOf(false) }
-            var showLogsSheet by remember { mutableStateOf(false) }
-            var showTestSendDialog by remember { mutableStateOf(false) }
-            var showHeaderMoreMenu by remember { mutableStateOf(false) }
+            var showNotificationsScreen by rememberSaveable { mutableStateOf(false) }
+            var showEditorSheet by rememberSaveable { mutableStateOf(false) }
+            var editingCustomerId by rememberSaveable { mutableStateOf<Long?>(null) }
+            val editingCustomer = remember(editingCustomerId, allCustomers) {
+                editingCustomerId?.let { id -> allCustomers.firstOrNull { it.id == id } }
+            }
+            var showAnalyticsSheet by rememberSaveable { mutableStateOf(false) }
+            var showTemplatesSheet by rememberSaveable { mutableStateOf(false) }
+            var showLogsSheet by rememberSaveable { mutableStateOf(false) }
+            var showTestSendDialog by rememberSaveable { mutableStateOf(false) }
+
+            BackHandler(enabled = showNotificationsScreen) {
+                showNotificationsScreen = false
+            }
+
+            LaunchedEffect(isDark) {
+                enableEdgeToEdge(
+                    statusBarStyle = if (isDark) {
+                        SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                    },
+                    navigationBarStyle = if (isDark) {
+                        SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                    },
+                )
+            }
 
             val tabs = remember {
                 listOf(
-                    LiquidNavTab("الرئيسية", AppIcons.Wallet),
+                    LiquidNavTab("الرئيسية", AppIcons.Home),
                     LiquidNavTab("العملاء", AppIcons.Users),
                     LiquidNavTab("الاستيراد", AppIcons.FileSpreadsheet),
                     LiquidNavTab("المراسلة", AppIcons.MessageCircle),
@@ -160,315 +227,375 @@ class MainActivity : ComponentActivity() {
             }
 
             RasidAppTheme(themeMode = settings.themeMode) {
-                val supportsShader = remember {
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && isRuntimeShaderSupported()
-                }
-                val backdrop = if (supportsShader) rememberLayerBackdrop() else null
-
-                Scaffold(
-                    topBar = {
-                        val title = when (selectedTab) {
-                            0 -> "الرئيسية"
-                            1 -> "العملاء"
-                            2 -> "استيراد الأرصدة"
-                            3 -> "مراسلة واتساب"
-                            else -> "الإعدادات"
-                        }
-                        val subtitle = when (selectedTab) {
-                            0 -> settings.companyName.ifEmpty { "أرصدة العملاء" }
-                            1 -> "${stats.totalCount} عميل نشط"
-                            2 -> "CSV • Excel • PDF"
-                            3 -> settings.companyName.ifEmpty { "إشعارات ومطالبات" }
-                            else -> "التخصيص والنسخ الاحتياطي"
-                        }
-                        SmallTopAppBar(
-                            title = title,
-                            subtitle = subtitle,
-                            color = RasidSemanticColors.canvasBg(isDark),
-                            actions = {
-                                if (selectedTab in 1..3) {
-                                    Box {
-                                        IconButton(onClick = { showHeaderMoreMenu = true }) {
-                                            Icon(
-                                                imageVector = AppIcons.MoreVertical,
-                                                contentDescription = "المزيد",
-                                                tint = RasidSemanticColors.textPrimary(isDark),
-                                                modifier = Modifier.size(21.dp),
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Scaffold(
+                        containerColor = RasidSemanticColors.canvasBg(isDark),
+                        topBar = {
+                            val title = when (selectedTab) {
+                                0 -> settings.companyName.ifEmpty { "حوّل" }
+                                1 -> "العملاء"
+                                2 -> "استيراد الأرصدة"
+                                3 -> "المراسلة"
+                                else -> "الإعدادات"
+                            }
+                            val subtitle = when (selectedTab) {
+                                0 -> ""
+                                1 -> "${stats.totalCount} عميل"
+                                2 -> "CSV • Excel • PDF"
+                                3 -> "واتساب • SMS"
+                                else -> "الضبط والنسخ"
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(RasidSemanticColors.canvasBg(isDark))
+                                    .statusBarsPadding()
+                                    .padding(horizontal = DesignTokens.ScreenMargin, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(11.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(RoundedCornerShape(13.dp))
+                                            .background(
+                                                if (isDark) RasidPalette.HeroObsidianEndDark else RasidPalette.HeroObsidianStartLight,
+                                            ),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = AppIcons.Wallet,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(19.dp),
+                                        )
+                                    }
+                                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                        Text(
+                                            text = title,
+                                            fontSize = 20.sp,
+                                            fontWeight = FontWeight.Black,
+                                            color = RasidSemanticColors.textPrimary(isDark),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        if (subtitle.isNotBlank()) {
+                                            Text(
+                                                text = subtitle,
+                                                style = RasidTypography.caption,
+                                                color = RasidSemanticColors.textSecondary(isDark),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
                                             )
-                                        }
-                                        OverlayListPopup(
-                                            show = showHeaderMoreMenu,
-                                            alignment = PopupPositionProvider.Align.TopEnd,
-                                            onDismissRequest = { showHeaderMoreMenu = false },
-                                        ) {
-                                            ListPopupColumn {
-                                                HeaderOverflowItem(
-                                                    label = "الإحصائيات والاتجاهات",
-                                                    icon = AppIcons.TrendingUp,
-                                                    isDark = isDark,
-                                                ) {
-                                                    showHeaderMoreMenu = false
-                                                    showAnalyticsSheet = true
-                                                }
-                                                HeaderOverflowItem(
-                                                    label = "مطابقة الأرقام من الجهات",
-                                                    icon = AppIcons.Contacts,
-                                                    isDark = isDark,
-                                                ) {
-                                                    showHeaderMoreMenu = false
-                                                    triggerContactAutoMatch()
-                                                }
-                                                HeaderOverflowItem(
-                                                    label = "العملاء المؤرشفون (${stats.archivedCount})",
-                                                    icon = AppIcons.Archive,
-                                                    isDark = isDark,
-                                                ) {
-                                                    showHeaderMoreMenu = false
-                                                    selectedTab = 1
-                                                    viewModel.setCustomerFilter(CustomerFilterTab.ARCHIVED)
-                                                }
-                                                HeaderOverflowItem(
-                                                    label = "إرسال رسالة تجريبية",
-                                                    icon = AppIcons.FlaskTest,
-                                                    isDark = isDark,
-                                                ) {
-                                                    showHeaderMoreMenu = false
-                                                    selectedTab = 3
-                                                    showTestSendDialog = true
-                                                }
-                                                HeaderOverflowItem(
-                                                    label = "سجل إرسال واتساب",
-                                                    icon = AppIcons.History,
-                                                    isDark = isDark,
-                                                ) {
-                                                    showHeaderMoreMenu = false
-                                                    selectedTab = 3
-                                                    showLogsSheet = true
-                                                }
-                                            }
                                         }
                                     }
                                 }
-                            },
-                        )
-                    },
-                    bottomBar = {
-                        com.rasid.balances.ui.components.PillNavBar(
-                            tabs = tabs,
-                            selectedIndex = selectedTab,
-                            onSelect = { selectedTab = it },
-                        )
-                    },
-                    floatingActionButton = {
-                        if (selectedTab == 1) {
-                            FloatingActionButton(
-                                containerColor = RasidSemanticColors.primary(isDark),
-                                onClick = {
-                                    editingCustomer = null
-                                    showEditorSheet = true
-                                },
+
+                                // Bell & Alerts live strictly outside HomeScreen (only shown in Customers tab)
+                                if (selectedTab == 1) {
+                                    val hasUrgentAlerts = stats.overdueCount > 0 ||
+                                        allCustomers.any { !it.isArchived && it.pendingPhoneConfirmation } ||
+                                        (stats.totalCount >= 5 && settings.isBackupReminderDue())
+                                    HeaderCircleIconButton(
+                                        icon = AppIcons.Bell,
+                                        contentDescription = "التنبيهات والإشعارات",
+                                        isDark = isDark,
+                                        badgeDot = hasUrgentAlerts,
+                                        onClick = { showNotificationsScreen = true },
+                                    )
+                                }
+                            }
+                        },
+                        bottomBar = {
+                            FintechFloatingNavBar(
+                                tabs = tabs,
+                                selectedIndex = selectedTab,
+                                onSelect = { selectedTab = it },
+                                isDark = isDark,
+                            )
+                        },
+                        floatingActionButton = {
+                            if (selectedTab == 1) {
+                                FloatingActionButton(
+                                    shape = CircleShape,
+                                    containerColor = RasidSemanticColors.primary(isDark),
+                                    contentColor = Color.White,
+                                    elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 8.dp),
+                                    onClick = {
+                                        editingCustomerId = null
+                                        showEditorSheet = true
+                                    },
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.Plus,
+                                        contentDescription = "إضافة عميل",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(24.dp),
+                                    )
+                                }
+                            }
+                        },
+                    ) { paddingValues ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(RasidSemanticColors.canvasBg(isDark))
+                                .padding(top = paddingValues.calculateTopPadding()),
+                            contentAlignment = Alignment.TopCenter,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .widthIn(max = 680.dp)
+                                    .fillMaxSize(),
                             ) {
-                                Icon(
-                                    imageVector = AppIcons.Plus,
-                                    contentDescription = "إضافة عميل",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(24.dp),
+                                when (selectedTab) {
+                                0 -> HomeScreen(
+                                    viewModel = viewModel,
+                                    isDark = isDark,
+                                    onAddCustomer = {
+                                        editingCustomerId = null
+                                        showEditorSheet = true
+                                    },
+                                    onOpenCustomersTab = { targetFilter ->
+                                        viewModel.setCustomerFilter(targetFilter)
+                                        selectedTab = 1
+                                    },
+                                    onOpenAnalytics = { showAnalyticsSheet = true },
+                                    onOpenContactMatcher = { triggerContactAutoMatch() },
+                                    onOpenTestSend = { showTestSendDialog = true },
+                                    onOpenSendLogs = { showLogsSheet = true },
+                                )
+                                1 -> CustomersScreen(
+                                    viewModel = viewModel,
+                                    isDark = isDark,
+                                    onNavigateToImport = { selectedTab = 2 },
+                                )
+                                2 -> ImportScreen(
+                                    viewModel = viewModel,
+                                    isDark = isDark,
+                                    onImportCompleted = { selectedTab = 1 },
+                                )
+                                3 -> MessagingScreen(
+                                    viewModel = viewModel,
+                                    isDark = isDark,
+                                    showLogsSheet = showLogsSheet,
+                                    showTestSendDialog = showTestSendDialog,
+                                    onOpenLogsSheet = { showLogsSheet = true },
+                                    onDismissLogsSheet = { showLogsSheet = false },
+                                    onOpenTestSendDialog = { showTestSendDialog = true },
+                                    onDismissTestSendDialog = { showTestSendDialog = false },
+                                    onOpenTemplatesManager = { showTemplatesSheet = true },
+                                    hostModals = false,
+                                )
+                                else -> SettingsScreen(
+                                    viewModel = viewModel,
+                                    isDark = isDark,
+                                    onOpenTemplatesSheet = { showTemplatesSheet = true },
+                                    onOpenContactMatcher = { triggerContactAutoMatch() },
                                 )
                             }
+                            }
                         }
-                    },
-                    popupHost = {
-                        MiuixPopupUtils.MiuixPopupHost()
-                        FloatingToastOverlay(
-                            toast = floatingToast,
-                            isDark = isDark,
-                            onDismiss = viewModel::dismissToast,
-                        )
-                    },
-                ) { paddingValues ->
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
-                            .background(RasidSemanticColors.canvasBg(isDark))
-                            .padding(top = paddingValues.calculateTopPadding()),
-                    ) {
-                        when (selectedTab) {
-                            0 -> HomeScreen(
-                                viewModel = viewModel,
+
+                        // Dedicated Full-Page Notifications & Alerts Screen (opened from Home bell)
+                        AnimatedVisibility(
+                            visible = showNotificationsScreen,
+                            enter = fadeIn(),
+                            exit = fadeOut(),
+                        ) {
+                            NotificationsScreen(
+                                allCustomers = allCustomers,
+                                stats = stats,
+                                settings = settings,
+                                sendLogs = sendLogs,
                                 isDark = isDark,
-                                onNewCustomer = {
-                                    editingCustomer = null
-                                    showEditorSheet = true
-                                },
-                                onOpenCustomers = { selectedTab = 1 },
-                                onOpenOverdue = {
+                                onBack = { showNotificationsScreen = false },
+                                onOpenCustomerDetail = { custId -> viewModel.openCustomerDetail(custId) },
+                                onQuickMessageCustomer = { c -> viewModel.openSingleWhatsAppChat(c) },
+                                onConfirmPhone = { id -> viewModel.confirmCustomerPhone(id) },
+                                onRevertPhone = { id -> viewModel.revertCustomerPhone(id) },
+                                onOpenContactMatcher = { triggerContactAutoMatch() },
+                                onOpenOverdueFilter = {
+                                    showNotificationsScreen = false
                                     viewModel.setCustomerFilter(CustomerFilterTab.OVERDUE)
                                     selectedTab = 1
                                 },
-                                onOpenCustomer = { id ->
+                                onOpenNoPhoneFilter = {
+                                    showNotificationsScreen = false
+                                    viewModel.setCustomerFilter(CustomerFilterTab.NO_PHONE)
                                     selectedTab = 1
-                                    viewModel.openCustomerDetail(id)
                                 },
-                                onImport = { selectedTab = 2 },
-                                onMessaging = { selectedTab = 3 },
-                                onAnalytics = { showAnalyticsSheet = true },
-                                onMatchPhones = { triggerContactAutoMatch() },
-                                onArchived = {
-                                    selectedTab = 1
-                                    viewModel.setCustomerFilter(CustomerFilterTab.ARCHIVED)
-                                },
-                                onSettings = { selectedTab = 4 },
-                            )
-                            1 -> CustomersScreen(
-                                viewModel = viewModel,
-                                isDark = isDark,
-                                showEditorSheet = showEditorSheet,
-                                editingCustomer = editingCustomer,
-                                showAnalyticsSheet = showAnalyticsSheet,
-                                onOpenAnalytics = { showAnalyticsSheet = true },
-                                onDismissAnalytics = { showAnalyticsSheet = false },
-                                onOpenEditor = { customer ->
-                                    editingCustomer = customer
-                                    showEditorSheet = true
-                                },
-                                onDismissEditor = { showEditorSheet = false },
-                                onNavigateToImport = { selectedTab = 2 },
-                                onNavigateToBackup = { selectedTab = 4 },
-                                onOpenContactMatcher = { triggerContactAutoMatch() },
-                            )
-                            2 -> ImportScreen(
-                                viewModel = viewModel,
-                                isDark = isDark,
-                                onImportCompleted = { selectedTab = 1 },
-                            )
-                            3 -> MessagingScreen(
-                                viewModel = viewModel,
-                                isDark = isDark,
-                                showLogsSheet = showLogsSheet,
-                                showTestSendDialog = showTestSendDialog,
-                                onOpenLogsSheet = { showLogsSheet = true },
-                                onDismissLogsSheet = { showLogsSheet = false },
-                                onOpenTestSendDialog = { showTestSendDialog = true },
-                                onDismissTestSendDialog = { showTestSendDialog = false },
-                                onOpenTemplatesManager = {
+                                onOpenBackupSettings = {
+                                    showNotificationsScreen = false
                                     selectedTab = 4
-                                    showTemplatesSheet = true
                                 },
-                            )
-                            4 -> SettingsScreen(
-                                viewModel = viewModel,
-                                isDark = isDark,
-                                showTemplatesSheet = showTemplatesSheet,
-                                onOpenTemplatesSheet = { showTemplatesSheet = true },
-                                onDismissTemplatesSheet = { showTemplatesSheet = false },
-                                onOpenContactMatcher = { triggerContactAutoMatch() },
                             )
                         }
-                    }
 
-                    CustomerEditorSheet(
-                        show = showEditorSheet,
-                        editingCustomer = editingCustomer,
-                        defaultCurrency = settings.defaultCurrency,
-                        isDark = isDark,
-                        onToast = { msg, err -> viewModel.showToastMessage(msg, isError = err) },
-                        onDismiss = { showEditorSheet = false },
-                        onOpenExisting = { existing ->
-                            showEditorSheet = false
-                            selectedTab = 1
-                            viewModel.openCustomerDetail(existing.id)
-                        },
-                        onSave = { name, phone, debit, credit, arrears, debt, currency, notes, excluded, callback ->
-                            viewModel.saveCustomer(
-                                editingId = editingCustomer?.id,
-                                name = name,
-                                phone = phone,
-                                debitAmountStr = debit,
-                                creditAmountStr = credit,
-                                arrearsStr = arrears,
-                                debtStr = debt,
-                                currency = currency,
-                                notes = notes,
-                                excluded = excluded,
-                                onResult = callback,
-                            )
-                        },
-                    )
+                        // Shared Customer Detail, Add/Edit, Balance Adjust & Safe Delete Modals
+                        CustomerModalsHost(
+                            viewModel = viewModel,
+                            isDark = isDark,
+                            showEditorSheet = showEditorSheet,
+                            editingCustomer = editingCustomer,
+                            onOpenEditor = { customer ->
+                                editingCustomerId = customer?.id
+                                showEditorSheet = true
+                            },
+                            onDismissEditor = {
+                                showEditorSheet = false
+                                editingCustomerId = null
+                            },
+                        )
 
-                    AnalyticsDashboardSheet(
-                        show = showAnalyticsSheet,
-                        stats = stats,
-                        currency = settings.defaultCurrency,
-                        overdueThreshold = settings.overdueAlertThreshold,
-                        importBatches = importBatches,
-                        isDark = isDark,
-                        onDismiss = { showAnalyticsSheet = false },
-                        onSelectCustomer = {
-                            showAnalyticsSheet = false
-                            selectedTab = 1
-                            viewModel.openCustomerDetail(it.id)
-                        },
-                        onQuickWhatsApp = { viewModel.openSingleWhatsAppChat(it) },
-                        onOpenContactMatcher = { triggerContactAutoMatch() },
-                        onOpenOverdueFilter = {
-                            showAnalyticsSheet = false
-                            viewModel.setCustomerFilter(CustomerFilterTab.OVERDUE)
-                            selectedTab = 1
-                        },
-                        onNavigateToImports = {
-                            showAnalyticsSheet = false
-                            selectedTab = 2
-                        },
-                    )
+                        // Shared Messaging Modals (Test Send, Full Logs, Live SMS Progress & Report)
+                        MessagingModalsHost(
+                            viewModel = viewModel,
+                            isDark = isDark,
+                            showLogsSheet = showLogsSheet,
+                            showTestSendDialog = showTestSendDialog,
+                            activeModeOverride = selectedMessagingMode,
+                            onDismissLogsSheet = { showLogsSheet = false },
+                            onDismissTestSendDialog = { showTestSendDialog = false },
+                        )
 
-                    // Automatic Contacts Phone Matcher Sheet
-                    ContactMatchSheet(
-                        show = contactMatchState.showSheet,
-                        state = contactMatchState,
-                        defaultCurrency = settings.defaultCurrency,
-                        isDark = isDark,
-                        onToggleMatch = viewModel::toggleContactMatchSelection,
-                        onSelectAll = viewModel::selectAllContactMatches,
-                        onApply = viewModel::applyMatchedContactPhones,
-                        onDismiss = viewModel::dismissContactMatchSheet,
-                    )
+                        // Shared Templates Manager Sheet (opened from Messaging or Settings without switching tabs)
+                        TemplatesManagerSheet(
+                            show = showTemplatesSheet,
+                            templates = templates,
+                            selectedTemplateId = settings.selectedTemplateId,
+                            companyName = settings.companyName,
+                            defaultCurrency = settings.defaultCurrency,
+                            sampleCustomers = allCustomers,
+                            isDark = isDark,
+                            onDismiss = { showTemplatesSheet = false },
+                            onSelectDefault = viewModel::selectTemplate,
+                            onSaveTemplate = viewModel::saveTemplate,
+                            onDeleteTemplate = viewModel::deleteTemplate,
+                        )
 
-                    // First-launch onboarding prompt when company name has not been set yet
-                    val showCompanyOnboarding = settings.companyName.isBlank() && !settings.hasPromptedCompany
-                    var onboardingCompany by remember(showCompanyOnboarding) { mutableStateOf("") }
-                    OverlayDialog(
-                        show = showCompanyOnboarding,
-                        title = "اسم الشركة أو المتجر",
-                        summary = "أدخل اسم نشاطك ليظهر في قوالب رسائل واتساب والواجهة",
-                        onDismissRequest = { viewModel.markCompanyPromptHandled() },
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            AppFormField(
-                                value = onboardingCompany,
-                                onValueChange = { onboardingCompany = it },
-                                label = "اسم الشركة",
-                                isDark = isDark,
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                TextButton(
-                                    text = "لاحقاً",
-                                    onClick = { viewModel.markCompanyPromptHandled() },
-                                    modifier = Modifier.weight(1f),
+                        // Full Portfolio Analytics Sheet
+                        val activeCustomersList = remember(allCustomers) { allCustomers.filter { !it.isArchived } }
+                        AnalyticsDashboardSheet(
+                            show = showAnalyticsSheet,
+                            stats = stats,
+                            currency = activeStatsCurrency,
+                            availableCurrencies = availableCurrencies,
+                            onSelectCurrency = viewModel::setSelectedStatsCurrency,
+                            businessName = settings.companyName,
+                            overdueThreshold = settings.overdueAlertThreshold,
+                            importBatches = importBatches,
+                            activeCustomers = activeCustomersList,
+                            isDark = isDark,
+                            onDismiss = { showAnalyticsSheet = false },
+                            onSelectCustomer = { viewModel.openCustomerDetail(it.id) },
+                            onQuickWhatsApp = { viewModel.openSingleWhatsAppChat(it) },
+                            onOpenContactMatcher = { triggerContactAutoMatch() },
+                            onOpenOverdueFilter = {
+                                viewModel.setCustomerFilter(CustomerFilterTab.OVERDUE)
+                                selectedTab = 1
+                            },
+                            onOpenNoPhoneFilter = {
+                                viewModel.setCustomerFilter(CustomerFilterTab.NO_PHONE)
+                                selectedTab = 1
+                            },
+                            onNavigateToImports = { selectedTab = 2 },
+                            onToast = { msg, isErr -> viewModel.showToastMessage(msg, isErr) },
+                        )
+
+                        // Automatic Contacts Phone Matcher Sheet
+                        ContactMatchSheet(
+                            show = contactMatchState.showSheet,
+                            state = contactMatchState,
+                            defaultCurrency = settings.defaultCurrency,
+                            isDark = isDark,
+                            onToggleMatch = viewModel::toggleContactMatchSelection,
+                            onSelectAll = viewModel::selectAllContactMatches,
+                            onApply = viewModel::applyMatchedContactPhones,
+                            onDismiss = viewModel::dismissContactMatchSheet,
+                        )
+
+                        // Self-Hosted In-App Update Dialog
+                        AppUpdateDialog(
+                            state = updateState,
+                            isDark = isDark,
+                            onStartDownload = viewModel::startUpdateDownload,
+                            onCancelDownload = viewModel::cancelUpdateDownload,
+                            onInstallNow = viewModel::installDownloadedUpdate,
+                            onOpenInstallPermission = viewModel::openUnknownSourcesPermission,
+                            onIgnoreVersion = viewModel::ignoreCurrentUpdate,
+                            onDismiss = viewModel::dismissUpdateDialog,
+                        )
+
+                        // First-launch onboarding prompt (Name + Default Currency)
+                        var onboardingCompany by remember(showCompanyOnboarding) { mutableStateOf("") }
+                        var onboardingCurrency by remember(showCompanyOnboarding) { mutableStateOf(settings.defaultCurrency) }
+                        val currencyChoices = remember { listOf("ريال يمني", "ريال سعودي", "دولار") }
+                        FintechDialog(
+                            show = showCompanyOnboarding,
+                            title = "إعداد النشاط",
+                            isDark = isDark,
+                            onDismissRequest = { viewModel.markCompanyPromptHandled() },
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                AppFormField(
+                                    value = onboardingCompany,
+                                    onValueChange = { onboardingCompany = it },
+                                    label = "اسم النشاط",
+                                    placeholder = "مثال: مؤسسة النخبة",
+                                    isDark = isDark,
                                 )
-                                TextButton(
-                                    text = "حفظ",
-                                    onClick = { viewModel.updateCompanyName(onboardingCompany) },
-                                    enabled = onboardingCompany.isNotBlank(),
-                                    colors = ButtonDefaults.textButtonColorsPrimary(),
-                                    modifier = Modifier.weight(1f),
-                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    currencyChoices.forEach { curr ->
+                                        FilterChipPill(
+                                            label = curr,
+                                            selected = onboardingCurrency == curr,
+                                            isDark = isDark,
+                                            onClick = { onboardingCurrency = curr },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    SecondaryActionButton(
+                                        text = "لاحقاً",
+                                        isDark = isDark,
+                                        onClick = { viewModel.markCompanyPromptHandled() },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    SecondaryActionButton(
+                                        text = "حفظ",
+                                        isDark = isDark,
+                                        containerColor = RasidSemanticColors.primary(isDark),
+                                        textColor = Color.White,
+                                        enabled = onboardingCompany.isNotBlank(),
+                                        onClick = {
+                                            viewModel.updateDefaultCurrency(onboardingCurrency)
+                                            viewModel.updateCompanyName(onboardingCompany)
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
                             }
                         }
                     }
+
+                    FloatingToastOverlay(
+                        toast = floatingToast,
+                        isDark = isDark,
+                        onDismiss = viewModel::dismissToast,
+                    )
                 }
             }
         }
@@ -496,34 +623,5 @@ class MainActivity : ComponentActivity() {
             Intent.ACTION_VIEW -> intent.data
             else -> null
         }
-    }
-}
-
-@androidx.compose.runtime.Composable
-private fun HeaderOverflowItem(
-    label: String,
-    icon: ImageVector,
-    isDark: Boolean,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .widthIn(min = 210.dp)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 13.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = RasidSemanticColors.primary(isDark),
-            modifier = Modifier.size(18.dp),
-        )
-        Text(
-            text = label,
-            style = RasidTypography.body,
-            color = RasidSemanticColors.textPrimary(isDark),
-        )
     }
 }

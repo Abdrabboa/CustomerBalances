@@ -85,11 +85,32 @@ object ExcelParser {
 
     private fun parseXlsxSheets(bytes: ByteArray): List<NamedGrid> {
         val entries = LinkedHashMap<String, ByteArray>()
+        var totalUncompressed = 0L
+        val maxTotalBytes = 32L * 1024L * 1024L
+        val buf = ByteArray(8192)
         ZipInputStream(ByteArrayInputStream(bytes)).use { zis ->
             var entry = zis.nextEntry
             while (entry != null) {
                 if (!entry.isDirectory) {
-                    entries[entry.name.replace('\\', '/')] = zis.readBytes()
+                    val normName = entry.name.replace('\\', '/')
+                    val lowerName = normName.lowercase()
+                    val isNeededXml = lowerName == "xl/workbook.xml" ||
+                        lowerName == "xl/_rels/workbook.xml.rels" ||
+                        lowerName == "xl/sharedstrings.xml" ||
+                        (lowerName.startsWith("xl/worksheets/") && lowerName.endsWith(".xml"))
+                    if (isNeededXml) {
+                        val bos = ByteArrayOutputStream()
+                        while (true) {
+                            val r = zis.read(buf)
+                            if (r <= 0) break
+                            totalUncompressed += r
+                            if (totalUncompressed > maxTotalBytes) {
+                                throw ExcelParseException("حجم أوراق Excel المضغوطة كبير جداً")
+                            }
+                            bos.write(buf, 0, r)
+                        }
+                        entries[normName] = bos.toByteArray()
+                    }
                 }
                 entry = zis.nextEntry
             }
@@ -834,8 +855,8 @@ object ExcelParser {
         if (raw.isEmpty()) return ""
         if (raw.contains('e', ignoreCase = true)) {
             val bd = runCatching { BigDecimal(raw) }.getOrNull()
-            if (bd != null && abs(bd.toDouble()) > 1e5 && bd.stripTrailingZeros().scale() <= 0) {
-                return bd.toPlainString()
+            if (bd != null) {
+                return bd.stripTrailingZeros().toPlainString()
             }
         }
         return raw

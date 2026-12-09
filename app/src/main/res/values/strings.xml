@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">أرصدة العملاء</string>
-    <string name="accessibility_service_label">أرصدة العملاء — الإرسال التلقائي</string>
-    <string name="accessibility_service_description">يضغط زر الإرسال في واتساب تلقائياً عند بدء حملة المراسلة من داخل التطبيق فقط، دون أي تدخل خارج الحملات النشطة.</string>
+    <string name="app_name">حوّل</string>
+    <string name="accessibility_service_label">حوّل — الإرسال التلقائي</string>
+    <string name="accessibility_service_description">يضغط زر الإرسال في واتساب أثناء الحملات النشطة فقط.</string>
 </resources>

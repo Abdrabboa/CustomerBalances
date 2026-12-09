@@ -1,5 +1,7 @@
 package com.rasid.balances
 
+import com.rasid.balances.automation.DirectSmsSender
+import com.rasid.balances.automation.WhatsAppErrorDetector
 import com.rasid.balances.data.local.BalanceTransactionEntity
 import com.rasid.balances.data.local.CustomerEntity
 import com.rasid.balances.data.local.CustomerPhoneHistoryEntity
@@ -8,6 +10,7 @@ import com.rasid.balances.data.local.ImportBatchEntity
 import com.rasid.balances.data.local.MessageTemplateEntity
 import com.rasid.balances.data.local.SendLogEntity
 import com.rasid.balances.data.prefs.AppSettings
+import com.rasid.balances.data.prefs.WhatsAppAppMode
 import com.rasid.balances.util.BackupInspectOutcome
 import com.rasid.balances.util.BackupManager
 import com.rasid.balances.util.BackupPayload
@@ -15,9 +18,11 @@ import com.rasid.balances.util.ColumnRole
 import com.rasid.balances.util.CsvParser
 import com.rasid.balances.util.ImportFileRouter
 import com.rasid.balances.util.ImportParseOutcome
+import com.rasid.balances.util.NormalizationUtils
 import com.rasid.balances.util.SupportedImportType
 import com.rasid.balances.util.TemplateEngine
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
@@ -202,6 +207,7 @@ class EnterpriseFeaturesTest {
                 defaultCurrency = "ريال سعودي",
                 useSeparateTemplatesByDirection = true,
                 testWhatsAppPhone = "770112233",
+                smsFallbackWhenNotOnWhatsApp = true,
             ),
             customers = listOf(
                 CustomerEntity(
@@ -299,7 +305,170 @@ class EnterpriseFeaturesTest {
 
         val encVerified = BackupManager.inspectAndVerifyBackup(encBytes, "MySecretPass123")
         assertTrue(encVerified is BackupInspectOutcome.Verified)
-        assertEquals("770112233", (encVerified as BackupInspectOutcome.Verified).payload.settings.testWhatsAppPhone)
+        val restoredSettings = (encVerified as BackupInspectOutcome.Verified).payload.settings
+        assertEquals("770112233", restoredSettings.testWhatsAppPhone)
+        assertTrue(restoredSettings.smsFallbackWhenNotOnWhatsApp)
+    }
+
+    @Test
+    fun detectsNotOnWhatsAppAlertsAcrossArabicAndEnglishDialogs() {
+        assertTrue(WhatsAppErrorDetector.isNotOnWhatsAppMessage("The phone number +967770112233 isn't on WhatsApp."))
+        assertTrue(WhatsAppErrorDetector.isNotOnWhatsAppMessage("This number is not on WhatsApp"))
+        assertTrue(WhatsAppErrorDetector.isNotOnWhatsAppMessage("رقم الهاتف غير مسجل في واتساب"))
+        assertTrue(WhatsAppErrorDetector.isNotOnWhatsAppMessage("هذا الرقم ليس على واتساب"))
+        assertTrue(WhatsAppErrorDetector.isNotOnWhatsAppMessage("العميل ليس لديه حساب واتساب"))
+        assertTrue(WhatsAppErrorDetector.isNotOnWhatsAppMessage("رقم الهاتف الذي تمت مشاركته عبر الرابط غير صالح"))
+        assertTrue(!WhatsAppErrorDetector.isNotOnWhatsAppMessage("إرسال"))
+        assertTrue(!WhatsAppErrorDetector.isNotOnWhatsAppMessage("مرحباً أحمد، رصيدك الحالي 5000 ريال"))
+    }
+
+    @Test
+    fun formatsSmsDestinationsAndMapsCarrierResultCodes() {
+        assertEquals("+967770112233", DirectSmsSender.formatSmsDestination("967770112233"))
+        assertEquals("+967770112233", DirectSmsSender.formatSmsDestination("+967 770-112-233"))
+        assertEquals("+967770112233", DirectSmsSender.formatSmsDestination("٩٦٧٧٧٠١١٢٢٣٣"))
+        assertEquals("", DirectSmsSender.formatSmsDestination("123"))
+        assertEquals("", DirectSmsSender.formatSmsDestination("   "))
+        assertEquals(null, DirectSmsSender.mapSmsResultError(-1))
+        assertTrue(DirectSmsSender.mapSmsResultError(2)?.contains("الطيران") == true)
+        assertTrue(DirectSmsSender.mapSmsResultError(4)?.contains("شبكة") == true)
+    }
+
+    @Test
+    fun parsesComplexNumbersAndScientificNotationWithoutDroppingDecimals() {
+        assertEquals(394256.82, NormalizationUtils.parseLocalizedNumber("394,256.82") ?: 0.0, 0.0001)
+        assertEquals(394256.82, NormalizationUtils.parseLocalizedNumber("394.256,82") ?: 0.0, 0.0001)
+        assertEquals(394256.82, NormalizationUtils.parseLocalizedNumber("394,256,82") ?: 0.0, 0.0001)
+        assertEquals(394256.82, NormalizationUtils.parseLocalizedNumber("394.256.82") ?: 0.0, 0.0001)
+        assertEquals(394256.82, NormalizationUtils.parseLocalizedNumber("3.9425682E5") ?: 0.0, 0.0001)
+        assertEquals(394256.82, NormalizationUtils.parseLocalizedNumber("٣٩٤٬٢٥٦٫٨٢") ?: 0.0, 0.0001)
+        assertEquals(25.5, NormalizationUtils.parseLocalizedNumber("٢٥،٥٠") ?: 0.0, 0.0001)
+        assertEquals("394,256.82", NormalizationUtils.formatAbsAmount(394256.82))
+
+        val sheetXml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+              <sheetData>
+                <row r="1">
+                  <c r="A1" t="s"><v>0</v></c>
+                  <c r="B1" t="s"><v>1</v></c>
+                </row>
+                <row r="2">
+                  <c r="A2" t="s"><v>2</v></c>
+                  <c r="B2"><v>3.9425682E5</v></c>
+                </row>
+              </sheetData>
+            </worksheet>
+        """.trimIndent()
+        val xlsxBytes = buildMinimalXlsx(
+            sharedStrings = listOf("العميل", "الرصيد", "سعيد محمد"),
+            sheetXml = sheetXml,
+        )
+        val xlsxRes = ImportFileRouter.parseAndValidateBytes(
+            bytes = xlsxBytes,
+            fileName = "scientific.xlsx",
+            mimeType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            defaultCurrency = "ريال يمني",
+            defaultCountryCode = "967",
+        )
+        assertTrue(xlsxRes is ImportParseOutcome.Success)
+        val parsed = (xlsxRes as ImportParseOutcome.Success).parseResult
+        assertEquals(1, parsed.items.size)
+        assertEquals(394256.82, parsed.items[0].balance, 0.0001)
+        assertEquals("394,256.82", NormalizationUtils.formatAbsAmount(parsed.items[0].balance))
+
+        val csvRes = ImportFileRouter.parseAndValidateBytes(
+            bytes = "الاسم,الرصيد\nسعيد,\"394,256.82\"".toByteArray(StandardCharsets.UTF_8),
+            fileName = "decimals.csv",
+            mimeType = "text/csv",
+            defaultCurrency = "ريال يمني",
+            defaultCountryCode = "967",
+        )
+        assertTrue(csvRes is ImportParseOutcome.Success)
+        assertEquals(
+            394256.82,
+            (csvRes as ImportParseOutcome.Success).parseResult.items[0].balance,
+            0.0001,
+        )
+    }
+
+    @Test
+    fun tokenizedArabicAndHamzaSearchMatchesGappedQueries() {
+        assertTrue(
+            NormalizationUtils.matchesCustomerSearch(
+                name = "عبدربه منصور الشامي",
+                phone = "770123456",
+                normalizedPhone = "967770123456",
+                query = "عبد من الهم",
+            ),
+        )
+        assertTrue(
+            NormalizationUtils.matchesCustomerSearch(
+                name = "أحمد إبراهيم الشامي",
+                phone = "770123456",
+                normalizedPhone = "967770123456",
+                query = "احمد ابرا الهم",
+            ),
+        )
+        assertTrue(
+            NormalizationUtils.matchesCustomerSearch(
+                name = "عبدربه منصور الشامي",
+                phone = "770123456",
+                normalizedPhone = "967770123456",
+                query = "77012",
+            ),
+        )
+        assertFalse(
+            NormalizationUtils.matchesCustomerSearch(
+                name = "عبدربه منصور الشامي",
+                phone = "770123456",
+                normalizedPhone = "967770123456",
+                query = "عبد خالد",
+            ),
+        )
+    }
+
+    @Test
+    fun backupRoundTripPreservesSmsDirectModeAndBusinessTagRendersCleanly() {
+        val payload = BackupPayload(
+            createdAt = 1_796_500_000_000L,
+            settings = AppSettings(
+                companyName = "أنوار التجارية",
+                defaultCurrency = "دولار",
+                whatsAppAppMode = WhatsAppAppMode.SMS_DIRECT,
+                preferredSmsSubscriptionId = 2,
+            ),
+            customers = emptyList(),
+            phoneHistory = emptyList(),
+            transactions = emptyList(),
+            templates = emptyList(),
+            sendLogs = emptyList(),
+            importBatches = emptyList(),
+            importBatchChanges = emptyList(),
+        )
+        val raw = BackupManager.exportBackup(payload, password = null)
+        val verified = BackupManager.inspectAndVerifyBackup(raw, password = null)
+        assertTrue(verified is BackupInspectOutcome.Verified)
+        val restored = (verified as BackupInspectOutcome.Verified).payload.settings
+        assertEquals(WhatsAppAppMode.SMS_DIRECT, restored.whatsAppAppMode)
+        assertEquals(2, restored.preferredSmsSubscriptionId)
+        assertEquals("دولار", restored.defaultCurrency)
+
+        val customer = CustomerEntity(
+            name = "خالد سعيد",
+            normalizedName = "خالد سعيد",
+            balance = 394256.82,
+            currency = "ريال يمني",
+        )
+        val rendered = TemplateEngine.render(
+            templateBody = "مرحباً [اسم العميل]، معكم [اسم النشاط]. [عليكم أو لكم] [المبلغ] [العملة]",
+            customer = customer,
+            companyName = "أنوار التجارية",
+        )
+        assertEquals(
+            "مرحباً خالد سعيد، معكم أنوار التجارية. عليكم 394,256.82 ريال يمني",
+            rendered,
+        )
     }
 
     private fun buildMinimalXlsx(sharedStrings: List<String>, sheetXml: String): ByteArray {

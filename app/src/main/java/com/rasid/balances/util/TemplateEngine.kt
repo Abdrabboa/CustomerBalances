@@ -13,7 +13,7 @@ object TemplateEngine {
 
     val availablePlaceholders = listOf(
         "[اسم العميل]",
-        "[اسم الشركة]",
+        "[اسم النشاط]",
         "[المبلغ]",
         "[العملة]",
         "[عليكم أو لكم]",
@@ -56,6 +56,8 @@ object TemplateEngine {
         return templateBody
             .replace("[اسم العميل]", customer.name)
             .replace("[العميل]", customer.name)
+            .replace("[اسم النشاط]", effectiveCompany)
+            .replace("[النشاط]", effectiveCompany)
             .replace("[اسم الشركة]", effectiveCompany)
             .replace("[الشركة]", effectiveCompany)
             .replace("[المبلغ]", formattedBalance)

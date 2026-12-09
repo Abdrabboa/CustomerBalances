@@ -11,10 +11,13 @@ import android.content.pm.ServiceInfo
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
+import android.graphics.drawable.ClipDrawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
+import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
@@ -33,10 +36,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 /**
- * Foreground service hosting a draggable HyperOS-inspired floating overlay panel
- * supporting both Full Auto (Accessibility) and Floating Assist ("التالي ✓") modes.
+ * Foreground service hosting a sleek Obsidian floating overlay HUD
+ * supporting Full Auto (Accessibility) and Floating Assist modes with collapse/drag controls.
  */
 class AutomationOverlayService : Service() {
 
@@ -45,14 +49,19 @@ class AutomationOverlayService : Service() {
     private var overlayView: View? = null
     private var layoutParams: WindowManager.LayoutParams? = null
 
+    private lateinit var statusDotView: View
     private lateinit var titleView: TextView
     private lateinit var counterView: TextView
+    private lateinit var collapseBtn: TextView
+    private lateinit var detailsContainer: LinearLayout
     private lateinit var customerView: TextView
+    private lateinit var phoneView: TextView
     private lateinit var statusView: TextView
     private lateinit var progressBar: ProgressBar
     private lateinit var primaryActionBtn: TextView
     private lateinit var skipBtn: TextView
     private lateinit var stopBtn: TextView
+    private var isCollapsed: Boolean = false
 
     override fun onCreate() {
         super.onCreate()
@@ -98,81 +107,191 @@ class AutomationOverlayService : Service() {
         val density = resources.displayMetrics.density
         fun dp(v: Int): Int = (v * density).toInt()
 
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutDirection = View.LAYOUT_DIRECTION_RTL
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#F51A2027"))
-                cornerRadius = dp(22).toFloat()
-                setStroke(dp(1), Color.parseColor("#38FFFFFF"))
-            }
-            elevation = dp(12).toFloat()
-        }
-
-        val headerRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-
         val boldFont: Typeface? = runCatching { ResourcesCompat.getFont(this, R.font.thmanyahsans_bold) }.getOrNull()
         val regularFont: Typeface? = runCatching { ResourcesCompat.getFont(this, R.font.thmanyahsans_regular) }.getOrNull()
 
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            setPadding(dp(14), dp(8), dp(14), dp(12))
+            // Fully opaque Obsidian surface prevents WhatsApp background text from bleeding through
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#FF121620"))
+                cornerRadius = dp(20).toFloat()
+                setStroke(dp(1), Color.parseColor("#2A3447"))
+            }
+            elevation = dp(14).toFloat()
+        }
+
+        // Top drag handle bar
+        val handleContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, dp(2), 0, dp(6))
+        }
+        val dragPill = View(this).apply {
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#475569"))
+                cornerRadius = dp(4).toFloat()
+            }
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(4))
+        }
+        handleContainer.addView(dragPill)
+        root.addView(handleContainer)
+
+        // Header Row: [Live Dot + Title] ... [Counter Pill] [Collapse Toggle]
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+        }
+
+        statusDotView = View(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#2FD096"))
+            }
+            layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)).apply {
+                marginEnd = dp(7)
+            }
+        }
+
         titleView = TextView(this).apply {
-            text = "إرسال واتساب"
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            text = "الإرسال التلقائي"
+            setTextColor(Color.parseColor("#F1F5F9"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             typeface = boldFont ?: typeface
             setTypeface(typeface, Typeface.BOLD)
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
 
         counterView = TextView(this).apply {
             text = "0 / 0"
             setTextColor(Color.parseColor("#2FD096"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             typeface = boldFont ?: typeface
             setTypeface(typeface, Typeface.BOLD)
+            setPadding(dp(9), dp(3), dp(9), dp(3))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#1D2636"))
+                cornerRadius = dp(20).toFloat()
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                marginEnd = dp(6)
+            }
         }
 
+        collapseBtn = TextView(this).apply {
+            text = "▴"
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#94A3B8"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setPadding(dp(8), dp(2), dp(8), dp(2))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#1D2636"))
+                cornerRadius = dp(20).toFloat()
+            }
+            setOnClickListener {
+                isCollapsed = !isCollapsed
+                detailsContainer.visibility = if (isCollapsed) View.GONE else View.VISIBLE
+                text = if (isCollapsed) "▾" else "▴"
+            }
+        }
+
+        headerRow.addView(statusDotView)
         headerRow.addView(titleView)
         headerRow.addView(counterView)
+        headerRow.addView(collapseBtn)
         root.addView(headerRow)
 
         customerView = TextView(this).apply {
             text = "..."
-            setTextColor(Color.parseColor("#F2F4F8"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             typeface = boldFont ?: typeface
             setTypeface(typeface, Typeface.BOLD)
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             maxLines = 1
-            setPadding(0, dp(4), 0, dp(2))
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, dp(6), 0, dp(2))
         }
         root.addView(customerView)
 
+        // Collapsible details section (phone + status + progress bar)
+        detailsContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+        }
+
+        phoneView = TextView(this).apply {
+            text = ""
+            setTextColor(Color.parseColor("#8B95A7"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            typeface = regularFont ?: typeface
+            textDirection = View.TEXT_DIRECTION_LTR
+            gravity = Gravity.START
+            maxLines = 1
+            visibility = View.GONE
+            setPadding(0, 0, 0, dp(2))
+        }
+        detailsContainer.addView(phoneView)
+
         statusView = TextView(this).apply {
             text = "جاري التحضير..."
-            setTextColor(Color.parseColor("#A9B2C2"))
+            setTextColor(Color.parseColor("#CBD5E1"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = regularFont ?: typeface
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
             setPadding(0, 0, 0, dp(8))
         }
-        root.addView(statusView)
+        detailsContainer.addView(statusView)
+
+        val trackBg = GradientDrawable().apply {
+            setColor(Color.parseColor("#232B3A"))
+            cornerRadius = dp(4).toFloat()
+        }
+        val fillDrawable = GradientDrawable().apply {
+            setColor(Color.parseColor("#2878EA"))
+            cornerRadius = dp(4).toFloat()
+        }
+        val customProgress = LayerDrawable(
+            arrayOf(
+                trackBg,
+                ClipDrawable(fillDrawable, Gravity.START, ClipDrawable.HORIZONTAL),
+            ),
+        ).apply {
+            setId(0, android.R.id.background)
+            setId(1, android.R.id.progress)
+        }
 
         progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             progress = 0
+            progressDrawable = customProgress
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(6),
+                dp(5),
             ).apply { bottomMargin = dp(10) }
         }
-        root.addView(progressBar)
+        detailsContainer.addView(progressBar)
+        root.addView(detailsContainer)
 
         val actionsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            setPadding(0, dp(2), 0, 0)
         }
 
         fun makeActionChip(label: String, bgHex: String, textHex: String, weight: Float): TextView {
@@ -183,7 +302,7 @@ class AutomationOverlayService : Service() {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 typeface = boldFont ?: typeface
                 setTypeface(typeface, Typeface.BOLD)
-                setPadding(dp(8), dp(7), dp(8), dp(7))
+                setPadding(dp(8), dp(8), dp(8), dp(8))
                 background = GradientDrawable().apply {
                     setColor(Color.parseColor(bgHex))
                     cornerRadius = dp(12).toFloat()
@@ -199,9 +318,9 @@ class AutomationOverlayService : Service() {
             }
         }
 
-        primaryActionBtn = makeActionChip("إيقاف مؤقت", "#273342", "#FFFFFF", 1.35f)
-        skipBtn = makeActionChip("تخطي", "#273342", "#FFD580", 0.85f)
-        stopBtn = makeActionChip("إنهاء", "#4C2026", "#FF8A94", 0.8f)
+        primaryActionBtn = makeActionChip("إيقاف مؤقت", "#232C3B", "#FFFFFF", 1.35f)
+        skipBtn = makeActionChip("تخطي", "#232C3B", "#E9B34D", 0.85f)
+        stopBtn = makeActionChip("إنهاء", "#3D1F25", "#FF8A94", 0.8f)
 
         primaryActionBtn.setOnClickListener {
             val snap = WhatsAppAutomationManager.snapshot.value
@@ -237,21 +356,25 @@ class AutomationOverlayService : Service() {
             WindowManager.LayoutParams.TYPE_PHONE
         }
 
+        val screenWidth = resources.displayMetrics.widthPixels
+        val panelWidth = minOf(dp(320), screenWidth - dp(24))
         val params = WindowManager.LayoutParams(
-            dp(304),
+            panelWidth,
             WindowManager.LayoutParams.WRAP_CONTENT,
             overlayType,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = dp(44)
+            y = dp(46)
         }
 
         var initialX = 0
         var initialY = 0
         var initialTouchX = 0f
         var initialTouchY = 0f
+        var dragging = false
+        val touchSlop = dp(6)
         root.setOnTouchListener { _, event ->
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
@@ -259,15 +382,25 @@ class AutomationOverlayService : Service() {
                     initialY = params.y
                     initialTouchX = event.rawX
                     initialTouchY = event.rawY
+                    dragging = false
                     false
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    params.x = initialX + (event.rawX - initialTouchX).toInt()
-                    params.y = initialY + (event.rawY - initialTouchY).toInt()
-                    runCatching { wm.updateViewLayout(root, params) }
-                    true
+                    val dx = event.rawX - initialTouchX
+                    val dy = event.rawY - initialTouchY
+                    if (!dragging && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
+                        dragging = true
+                    }
+                    if (dragging) {
+                        params.x = initialX + dx.toInt()
+                        params.y = initialY + dy.toInt()
+                        runCatching { wm.updateViewLayout(root, params) }
+                        true
+                    } else {
+                        false
+                    }
                 }
-                else -> false
+                else -> dragging
             }
         }
 
@@ -286,14 +419,45 @@ class AutomationOverlayService : Service() {
         manager?.notify(NOTIFICATION_ID, buildNotification(notifText))
 
         if (overlayView == null) return
-        titleView.text = if (snap.mode == AutomationMode.FLOATING_ASSIST) {
-            "إرسال سريع (نافذة عائمة)"
-        } else {
-            "الإرسال التلقائي"
+        titleView.text = when {
+            snap.isPaused && snap.lastError?.contains("الإنترنت") == true -> "توقف — لا يوجد إنترنت"
+            snap.isPaused -> "متوقف مؤقتاً"
+            snap.mode == AutomationMode.FLOATING_ASSIST -> "إرسال سريع"
+            else -> "الإرسال التلقائي"
         }
         counterView.text = "${snap.currentIndex} / ${snap.totalCount}"
         customerView.text = snap.currentCustomerName.ifEmpty { "حملة واتساب" }
+
+        if (snap.currentPhone.isNotEmpty() && snap.isRunning) {
+            phoneView.text = snap.currentPhone
+            phoneView.visibility = View.VISIBLE
+        } else {
+            phoneView.visibility = View.GONE
+        }
+
         statusView.text = snap.statusText
+
+        val isOfflineOrWarn = snap.isPaused || (snap.lastError?.contains("صالح") == true)
+        val dotColor = when {
+            isOfflineOrWarn -> "#E9B34D"
+            !snap.isRunning && snap.failedCount > 0 && snap.sentCount == 0 -> "#D9485A"
+            !snap.isRunning -> "#2FD096"
+            else -> "#2FD096"
+        }
+        statusDotView.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.parseColor(dotColor))
+        }
+        statusView.setTextColor(
+            Color.parseColor(
+                when {
+                    isOfflineOrWarn -> "#FFD580"
+                    snap.failedCount > 0 && !snap.isRunning -> "#FF8A94"
+                    else -> "#CBD5E1"
+                },
+            ),
+        )
+        counterView.setTextColor(Color.parseColor(dotColor))
 
         val pct = if (snap.totalCount > 0) {
             ((snap.currentIndex * 100f) / snap.totalCount).toInt().coerceIn(0, 100)
@@ -312,16 +476,19 @@ class AutomationOverlayService : Service() {
         if (snap.isRunning) {
             if (snap.mode == AutomationMode.FLOATING_ASSIST) {
                 primaryActionBtn.text = if (snap.currentIndex >= snap.totalCount) "تم ✓" else "التالي ←"
-                setButtonColor(primaryActionBtn, "#1EA954", "#FFFFFF")
+                setButtonColor(primaryActionBtn, "#15966A", "#FFFFFF")
+            } else if (snap.isPaused) {
+                primaryActionBtn.text = "استئناف"
+                setButtonColor(primaryActionBtn, "#15966A", "#FFFFFF")
             } else {
-                primaryActionBtn.text = if (snap.isPaused) "استئناف" else "إيقاف مؤقت"
-                setButtonColor(primaryActionBtn, "#273342", "#FFFFFF")
+                primaryActionBtn.text = "إيقاف مؤقت"
+                setButtonColor(primaryActionBtn, "#232C3B", "#FFFFFF")
             }
             skipBtn.visibility = View.VISIBLE
             stopBtn.text = "إنهاء"
         } else {
             primaryActionBtn.text = "فتح التطبيق"
-            setButtonColor(primaryActionBtn, "#273342", "#FFFFFF")
+            setButtonColor(primaryActionBtn, "#2878EA", "#FFFFFF")
             skipBtn.visibility = View.GONE
             stopBtn.text = "إغلاق"
         }
@@ -364,7 +531,7 @@ class AutomationOverlayService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_dialog_email)
-            .setContentTitle("أرصدة العملاء — الإرسال التلقائي")
+            .setContentTitle("حوّل — الإرسال التلقائي")
             .setContentText(contentText)
             .setContentIntent(openIntent)
             .setOngoing(true)

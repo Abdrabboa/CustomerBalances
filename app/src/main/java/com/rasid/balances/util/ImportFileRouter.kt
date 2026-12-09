@@ -55,6 +55,8 @@ object ImportFileRouter {
         "application/octet-stream",
     )
 
+    private const val MAX_IMPORT_BYTES = 25 * 1024 * 1024
+
     fun parseAndValidateStream(
         inputStream: InputStream,
         fileName: String?,
@@ -62,7 +64,8 @@ object ImportFileRouter {
         defaultCurrency: String,
         defaultCountryCode: String,
     ): ImportParseOutcome {
-        val bytes = readAllBytes(inputStream)
+        val bytes = readAllBytesCapped(inputStream)
+            ?: return ImportParseOutcome.UnsupportedOrInvalid("حجم الملف يتجاوز الحد المسموح (25 م.ب)")
         return parseAndValidateBytes(
             bytes = bytes,
             fileName = fileName,
@@ -270,12 +273,15 @@ object ImportFileRouter {
         return sample.contains(';') || sample.contains(',') || sample.contains('\t')
     }
 
-    private fun readAllBytes(inputStream: InputStream): ByteArray {
+    private fun readAllBytesCapped(inputStream: InputStream): ByteArray? {
         val out = ByteArrayOutputStream()
         val buf = ByteArray(8192)
+        var total = 0
         while (true) {
             val r = inputStream.read(buf)
             if (r <= 0) break
+            total += r
+            if (total > MAX_IMPORT_BYTES) return null
             out.write(buf, 0, r)
         }
         return out.toByteArray()

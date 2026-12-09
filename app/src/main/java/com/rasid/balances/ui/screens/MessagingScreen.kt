@@ -1,27 +1,42 @@
 package com.rasid.balances.ui.screens
 
+import android.Manifest
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -34,7 +49,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -44,21 +61,35 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.rasid.balances.automation.AutomationMode
+import com.rasid.balances.automation.AutomationPhase
+import com.rasid.balances.automation.AutomationSnapshot
 import com.rasid.balances.automation.WhatsAppAutomationManager
 import com.rasid.balances.data.local.CustomerEntity
 import com.rasid.balances.data.local.SendLogEntity
+import com.rasid.balances.data.prefs.WhatsAppAppMode
 import com.rasid.balances.ui.components.AppCard
 import com.rasid.balances.ui.components.AppFormField
 import com.rasid.balances.ui.components.AppIcons
 import com.rasid.balances.ui.components.BalanceBadge
 import com.rasid.balances.ui.components.EmptyStateCard
 import com.rasid.balances.ui.components.FilterChipPill
+import com.rasid.balances.ui.components.FintechBottomSheet
+import com.rasid.balances.ui.components.FintechCheckCircle
+import com.rasid.balances.ui.components.FintechDialog
+import com.rasid.balances.ui.components.FintechDivider
+import com.rasid.balances.ui.components.FintechInlineTextButton
+import com.rasid.balances.ui.components.FintechSegmentedBar
+import com.rasid.balances.ui.components.FintechSelectorPreferenceRow
+import com.rasid.balances.ui.components.FintechSquircleTile
+import com.rasid.balances.ui.components.FintechSwitchRow
+import com.rasid.balances.ui.components.HeroObsidianCard
 import com.rasid.balances.ui.components.LtrPhoneText
 import com.rasid.balances.ui.components.MiuixSearchField
 import com.rasid.balances.ui.components.PrimaryActionButton
 import com.rasid.balances.ui.components.SecondaryActionButton
 import com.rasid.balances.ui.components.StatusPill
 import com.rasid.balances.ui.theme.DesignTokens
+import com.rasid.balances.ui.theme.RasidPalette
 import com.rasid.balances.ui.theme.RasidSemanticColors
 import com.rasid.balances.ui.theme.RasidTypography
 import com.rasid.balances.ui.viewmodel.BroadcastFilter
@@ -66,17 +97,6 @@ import com.rasid.balances.ui.viewmodel.MainViewModel
 import com.rasid.balances.util.BalanceDirection
 import com.rasid.balances.util.NormalizationUtils
 import com.rasid.balances.util.PermissionHelper
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.Checkbox
-import top.yukonga.miuix.kmp.basic.HorizontalDivider
-import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.TabRow
-import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
-import top.yukonga.miuix.kmp.overlay.OverlayDialog
-import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
-import top.yukonga.miuix.kmp.preference.SwitchPreference
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -92,6 +112,7 @@ fun MessagingScreen(
     onOpenTestSendDialog: () -> Unit,
     onDismissTestSendDialog: () -> Unit,
     onOpenTemplatesManager: () -> Unit,
+    hostModals: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -105,11 +126,34 @@ fun MessagingScreen(
     val selectedIds by viewModel.selectedRecipientIds.collectAsState()
     val automation by viewModel.automationSnapshot.collectAsState()
     val sendLogs by viewModel.sendLogs.collectAsState()
+    val manualMessagingMode by viewModel.selectedMessagingMode.collectAsState()
 
     var hasAccessibility by remember { mutableStateOf(PermissionHelper.isAccessibilityServiceEnabled(context)) }
     var hasOverlay by remember { mutableStateOf(PermissionHelper.canDrawOverlays(context)) }
-    var preferredMode by remember(hasAccessibility) {
-        mutableStateOf(if (hasAccessibility) AutomationMode.FULL_AUTO else AutomationMode.FLOATING_ASSIST)
+    var hasSendSms by remember { mutableStateOf(PermissionHelper.hasSendSmsPermission(context)) }
+    var hasPhoneState by remember { mutableStateOf(PermissionHelper.hasPhoneStatePermission(context)) }
+
+    val preferredMode = remember(manualMessagingMode, settings.whatsAppAppMode, hasAccessibility) {
+        manualMessagingMode ?: when {
+            settings.whatsAppAppMode == WhatsAppAppMode.SMS_DIRECT -> AutomationMode.SMS_DIRECT
+            hasAccessibility -> AutomationMode.FULL_AUTO
+            else -> AutomationMode.FLOATING_ASSIST
+        }
+    }
+
+    val smsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        hasSendSms = granted
+        if (!granted) {
+            viewModel.showToastMessage("لم يُمنح إذن إرسال SMS", isError = true)
+        }
+    }
+
+    val phoneStateLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        hasPhoneState = granted
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -117,9 +161,8 @@ fun MessagingScreen(
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasAccessibility = PermissionHelper.isAccessibilityServiceEnabled(context)
                 hasOverlay = PermissionHelper.canDrawOverlays(context)
-                if (hasAccessibility) {
-                    preferredMode = AutomationMode.FULL_AUTO
-                }
+                hasSendSms = PermissionHelper.hasSendSmsPermission(context)
+                hasPhoneState = PermissionHelper.hasPhoneStatePermission(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -127,13 +170,20 @@ fun MessagingScreen(
     }
 
     var showPermissionsDialog by remember { mutableStateOf(false) }
+    var showOfflineDialog by remember { mutableStateOf(false) }
     var showConfirmStartDialog by remember { mutableStateOf(false) }
+    var showSmsMonitorDialog by remember { mutableStateOf(false) }
+    var templateExpanded by remember { mutableStateOf(false) }
     var samplePreviewDirectionIdx by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(automation.isRunning, automation.mode) {
+        if (automation.isRunning && automation.mode == AutomationMode.SMS_DIRECT) {
+            showSmsMonitorDialog = true
+        }
+    }
 
     val activeCustomers = remember(allCustomers) { allCustomers.filter { !it.isArchived } }
     val q = search.trim()
-    val qNorm = if (q.isNotEmpty()) NormalizationUtils.normalizeName(q) else ""
-    val qDigits = NormalizationUtils.toAsciiDigits(q).filter { it.isDigit() }
 
     val visibleCustomers = remember(activeCustomers, filter, q) {
         activeCustomers.filter { c ->
@@ -147,15 +197,15 @@ fun MessagingScreen(
                 BroadcastFilter.EXCLUDED -> c.excludedFromBroadcast || c.normalizedPhone.isEmpty()
             }
             if (!matchesFilter) return@filter false
-            if (q.isEmpty()) return@filter true
-            c.normalizedName.contains(qNorm) ||
-                c.name.contains(q, ignoreCase = true) ||
-                (qDigits.isNotEmpty() && c.normalizedPhone.contains(qDigits))
+            NormalizationUtils.matchesCustomerSearch(c.name, c.phone, c.normalizedPhone, q)
         }
     }
 
     val eligibleCustomers = remember(activeCustomers) {
         activeCustomers.filter { it.normalizedPhone.isNotEmpty() && !it.excludedFromBroadcast }
+    }
+    val visibleEligibleCustomers = remember(visibleCustomers) {
+        visibleCustomers.filter { it.normalizedPhone.isNotEmpty() && !it.excludedFromBroadcast }
     }
     val pendingPhoneCount = remember(activeCustomers) {
         activeCustomers.count { it.pendingPhoneConfirmation }
@@ -163,8 +213,15 @@ fun MessagingScreen(
     val excludedCount = remember(activeCustomers) {
         activeCustomers.count { it.excludedFromBroadcast || it.normalizedPhone.isEmpty() }
     }
-    val selectedReadyCount = remember(eligibleCustomers, selectedIds) {
-        eligibleCustomers.count { it.id in selectedIds }
+    // Count ONLY customers belonging to the currently active filter & search!
+    val selectedReadyCount = remember(visibleEligibleCustomers, selectedIds) {
+        visibleEligibleCustomers.count { it.id in selectedIds }
+    }
+    val selectedIncompletePhoneCount = remember(visibleEligibleCustomers, selectedIds, settings.defaultCountryCode) {
+        visibleEligibleCustomers.count {
+            it.id in selectedIds &&
+                NormalizationUtils.isLikelyIncompleteMobilePhone(it.normalizedPhone, settings.defaultCountryCode)
+        }
     }
 
     val previewDirection = if (samplePreviewDirectionIdx == 0) {
@@ -185,16 +242,6 @@ fun MessagingScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(DesignTokens.CardGap),
         ) {
-            item(key = "msg_hero") {
-                com.rasid.balances.ui.components.HeroCard(
-                    label = "جاهزون للإرسال",
-                    value = "$selectedReadyCount / ${eligibleCustomers.size}",
-                    sub = "المحددون من المؤهلين للمراسلة",
-                    pill = if (hasAccessibility && hasOverlay) "تلقائي جاهز" else "بحاجة أذونات",
-                    progress = if (eligibleCustomers.isEmpty()) 0f else selectedReadyCount.toFloat() / eligibleCustomers.size,
-                )
-            }
-
             if (automation.isRunning || automation.statusText.isNotEmpty()) {
                 item(key = "live_campaign") {
                     AppCard(isDark = isDark) {
@@ -210,13 +257,44 @@ fun MessagingScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    text = if (automation.isRunning) "حملة نشطة" else "نتيجة الحملة",
+                                    text = when {
+                                        automation.isRunning && automation.mode == AutomationMode.SMS_DIRECT -> "حملة SMS مباشرة"
+                                        automation.isRunning -> "حملة نشطة"
+                                        automation.mode == AutomationMode.SMS_DIRECT -> "تقرير إرسال SMS"
+                                        else -> "نتيجة الحملة"
+                                    },
                                     style = RasidTypography.cardTitle,
+                                    modifier = Modifier.weight(1f),
                                 )
-                                StatusPill(
-                                    text = "${automation.currentIndex} / ${automation.totalCount}",
-                                    textColor = RasidSemanticColors.primary(isDark),
-                                    backgroundColor = RasidSemanticColors.primaryBg(isDark),
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    if (automation.smsSentCount > 0) {
+                                        StatusPill(
+                                            text = "SMS: ${automation.smsSentCount}",
+                                            textColor = RasidSemanticColors.owedToText(isDark),
+                                            backgroundColor = RasidSemanticColors.owedToBg(isDark),
+                                        )
+                                    }
+                                    StatusPill(
+                                        text = "${automation.currentIndex} / ${automation.totalCount}",
+                                        textColor = RasidSemanticColors.primary(isDark),
+                                        backgroundColor = RasidSemanticColors.primaryBg(isDark),
+                                    )
+                                }
+                            }
+                            if (automation.totalCount > 0) {
+                                val frac = (automation.currentIndex.toFloat() / automation.totalCount.toFloat()).coerceIn(0f, 1f)
+                                LinearProgressIndicator(
+                                    progress = { frac },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(50)),
+                                    color = if (automation.mode == AutomationMode.SMS_DIRECT) {
+                                        RasidSemanticColors.owedToText(isDark)
+                                    } else {
+                                        RasidSemanticColors.primary(isDark)
+                                    },
+                                    trackColor = RasidSemanticColors.subSurface(isDark),
                                 )
                             }
                             Text(
@@ -228,6 +306,16 @@ fun MessagingScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
+                                if (automation.mode == AutomationMode.SMS_DIRECT || automation.reportItems.isNotEmpty()) {
+                                    SecondaryActionButton(
+                                        text = "التفاصيل والتقرير",
+                                        isDark = isDark,
+                                        containerColor = RasidSemanticColors.primaryBg(isDark),
+                                        textColor = RasidSemanticColors.primary(isDark),
+                                        onClick = { showSmsMonitorDialog = true },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
                                 if (automation.isRunning) {
                                     SecondaryActionButton(
                                         text = if (automation.isPaused) "استئناف" else "إيقاف مؤقت",
@@ -248,7 +336,7 @@ fun MessagingScreen(
                                         text = "إخفاء",
                                         isDark = isDark,
                                         onClick = { WhatsAppAutomationManager.dismissCompletedBanner(context) },
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier.weight(1f),
                                     )
                                 }
                             }
@@ -257,185 +345,398 @@ fun MessagingScreen(
                 }
             }
 
-            // 1. Clean Single Readiness Status Card (uncluttered!)
+            // 1. Compact or Expanded Readiness Card
             item(key = "readiness_card") {
+                val allPermsComplete = when (preferredMode) {
+                    AutomationMode.SMS_DIRECT -> hasSendSms
+                    AutomationMode.FULL_AUTO -> hasAccessibility && hasOverlay && (!settings.smsFallbackWhenNotOnWhatsApp || hasSendSms)
+                    AutomationMode.FLOATING_ASSIST -> hasOverlay
+                }
+                val dotColor: Color
                 val statusTitle: String
                 val statusSub: String
-                val statusColor: Color
-                val statusBg: Color
                 when {
+                    preferredMode == AutomationMode.SMS_DIRECT && hasSendSms -> {
+                        dotColor = RasidPalette.CreditDark
+                        statusTitle = "الإرسال المباشر SMS جاهز"
+                        val simNote = PermissionHelper.getActiveSimCards(context)
+                            .firstOrNull { it.subscriptionId == settings.preferredSmsSubscriptionId }
+                            ?.displayName ?: "الشريحة الافتراضية"
+                        statusSub = "الفاصل ${settings.delayBetweenMessagesSec} ث • $simNote"
+                    }
+                    preferredMode == AutomationMode.SMS_DIRECT -> {
+                        dotColor = RasidPalette.WarningDark
+                        statusTitle = "يتطلب إذن إرسال SMS"
+                        statusSub = "امنح صلاحية الرسائل القصيرة للإرسال المباشر"
+                    }
                     hasAccessibility && hasOverlay -> {
+                        dotColor = RasidPalette.CreditDark
                         statusTitle = "الإرسال التلقائي جاهز"
-                        statusSub = "الفاصل ${settings.delayBetweenMessagesSec} ثوانٍ • الوضع التلقائي مفعّل"
-                        statusColor = RasidSemanticColors.owedToText(isDark)
-                        statusBg = RasidSemanticColors.owedToBg(isDark)
+                        statusSub = if (settings.smsFallbackWhenNotOnWhatsApp) {
+                            "الفاصل ${settings.delayBetweenMessagesSec} ث • تلقائي + بديل SMS"
+                        } else {
+                            "الفاصل ${settings.delayBetweenMessagesSec} ثوانٍ • الوضع التلقائي"
+                        }
                     }
                     hasOverlay -> {
+                        dotColor = RasidPalette.PrimaryDark
                         statusTitle = "الوضع العائم السريع جاهز"
-                        statusSub = "افتح الإعدادات إذا رغبت بتفعيل الضغط التلقائي"
-                        statusColor = RasidSemanticColors.primary(isDark)
-                        statusBg = RasidSemanticColors.primaryBg(isDark)
+                        statusSub = "فعّل إمكانية الوصول للإرسال التلقائي الكامل"
                     }
                     else -> {
-                        statusTitle = "يتطلب تفعيل إذن الظهور العائم"
-                        statusSub = "اضغط لضبط أذونات المراسلة التلقائية"
-                        statusColor = RasidSemanticColors.warningText(isDark)
-                        statusBg = RasidSemanticColors.warningBg(isDark)
+                        dotColor = RasidPalette.WarningDark
+                        statusTitle = "يتطلب تفعيل أذونات المراسلة"
+                        statusSub = "اضبط الظهور العائم أو بدّل إلى SMS المباشر"
                     }
                 }
 
-                AppCard(
-                    isDark = isDark,
-                    onClick = { showPermissionsDialog = true },
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
+                HeroObsidianCard(isDark = isDark) {
+                    if (allPermsComplete) {
+                        // Slim compact single-row strip when all permissions are active
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = statusTitle,
-                                    style = RasidTypography.cardTitle,
-                                    color = statusColor,
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(dotColor),
                                 )
-                                Text(
-                                    text = statusSub,
-                                    style = RasidTypography.caption,
-                                    color = RasidSemanticColors.textSecondary(isDark),
-                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                    Text(
+                                        text = statusTitle,
+                                        style = RasidTypography.cardTitle,
+                                        fontSize = 13.5.sp,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = statusSub,
+                                        style = RasidTypography.badge,
+                                        color = Color.White.copy(alpha = 0.72f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
-                            StatusPill(
-                                text = "الأذونات",
-                                textColor = statusColor,
-                                backgroundColor = statusBg,
-                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                val nextMode = when (preferredMode) {
+                                    AutomationMode.FULL_AUTO -> AutomationMode.FLOATING_ASSIST
+                                    AutomationMode.FLOATING_ASSIST -> AutomationMode.SMS_DIRECT
+                                    AutomationMode.SMS_DIRECT -> if (hasAccessibility) AutomationMode.FULL_AUTO else AutomationMode.FLOATING_ASSIST
+                                }
+                                val modeChipLabel = when (preferredMode) {
+                                    AutomationMode.FULL_AUTO -> "تلقائي"
+                                    AutomationMode.FLOATING_ASSIST -> "عائم"
+                                    AutomationMode.SMS_DIRECT -> "SMS"
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .heightIn(min = 36.dp)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(Color.White)
+                                        .semantics { role = Role.Button }
+                                        .clickable { viewModel.setSelectedMessagingMode(nextMode) }
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = modeChipLabel,
+                                        style = RasidTypography.badge,
+                                        color = RasidPalette.HeroObsidianStartLight,
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .heightIn(min = 36.dp)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(Color.White.copy(alpha = 0.14f))
+                                        .semantics { role = Role.Button }
+                                        .clickable { showPermissionsDialog = true }
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("الأذونات ✓", style = RasidTypography.badge, color = Color.White)
+                                }
+                            }
                         }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(9.dp)
+                                            .clip(CircleShape)
+                                            .background(dotColor),
+                                    )
+                                    Text(
+                                        text = statusTitle,
+                                        style = RasidTypography.cardTitle,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .heightIn(min = 36.dp)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(Color.White.copy(alpha = 0.14f))
+                                        .semantics { role = Role.Button }
+                                        .clickable { showPermissionsDialog = true }
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("الأذونات", style = RasidTypography.badge, color = Color.White)
+                                }
+                            }
 
-                        TabRow(
-                            tabs = listOf("تلقائي بالكامل", "نافذة عائمة سريعة"),
-                            selectedTabIndex = if (preferredMode == AutomationMode.FULL_AUTO) 0 else 1,
-                            onTabSelected = { idx ->
-                                preferredMode = if (idx == 0) AutomationMode.FULL_AUTO else AutomationMode.FLOATING_ASSIST
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                            Text(
+                                text = statusSub,
+                                style = RasidTypography.caption,
+                                color = Color.White.copy(alpha = 0.72f),
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                val modes = listOf(
+                                    AutomationMode.FULL_AUTO to "تلقائي",
+                                    AutomationMode.FLOATING_ASSIST to "عائم سريع",
+                                    AutomationMode.SMS_DIRECT to "SMS مباشر",
+                                )
+                                modes.forEach { (m, label) ->
+                                    val selected = preferredMode == m
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 36.dp)
+                                            .clip(RoundedCornerShape(50))
+                                            .background(if (selected) Color.White else Color.White.copy(alpha = 0.10f))
+                                            .semantics { role = Role.Button }
+                                            .clickable { viewModel.setSelectedMessagingMode(m) }
+                                            .padding(vertical = 8.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            style = RasidTypography.badge,
+                                            color = if (selected) RasidPalette.HeroObsidianStartLight else Color.White.copy(alpha = 0.85f),
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
 
-            // 2. Templates & Separate Debit/Credit Messages Card + Test Send
+            // 2. Collapsible Templates & Separate Debit/Credit Preview Card
             item(key = "template_card") {
+                val activeTemplateTitle = viewModel.activeTemplate()?.title ?: "القالب الافتراضي"
                 AppCard(isDark = isDark) {
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        SwitchPreference(
-                            checked = settings.useSeparateTemplatesByDirection,
-                            onCheckedChange = viewModel::updateSeparateTemplatesByDirection,
-                            title = "رسائل منفصلة لعليهم ولهم",
-                            summary = if (settings.useSeparateTemplatesByDirection) {
-                                "يتم إرسال رسالة خاصة لكل طرف تلقائياً"
-                            } else {
-                                "استخدام قالب موحد ذكي لجميع العملاء"
-                            },
-                        )
-                        HorizontalDivider()
-
-                        if (templates.isNotEmpty()) {
-                            if (settings.useSeparateTemplatesByDirection) {
-                                val debitIdx = templates.indexOfFirst { it.id == settings.selectedDebitTemplateId }.takeIf { it >= 0 } ?: 0
-                                OverlayDropdownPreference(
-                                    items = templates.map { it.title },
-                                    selectedIndex = debitIdx,
-                                    title = "قالب عملاء (عليهم)",
-                                    onSelectedIndexChange = { idx ->
-                                        templates.getOrNull(idx)?.let { viewModel.selectDebitTemplate(it.id) }
-                                    },
-                                )
-                                HorizontalDivider()
-                                val creditIdx = templates.indexOfFirst { it.id == settings.selectedCreditTemplateId }.takeIf { it >= 0 } ?: 0
-                                OverlayDropdownPreference(
-                                    items = templates.map { it.title },
-                                    selectedIndex = creditIdx,
-                                    title = "قالب عملاء (لهم)",
-                                    onSelectedIndexChange = { idx ->
-                                        templates.getOrNull(idx)?.let { viewModel.selectCreditTemplate(it.id) }
-                                    },
-                                )
-                            } else {
-                                val selectedIdx = templates.indexOfFirst { it.id == settings.selectedTemplateId }.takeIf { it >= 0 } ?: 0
-                                OverlayDropdownPreference(
-                                    items = templates.map { it.title },
-                                    selectedIndex = selectedIdx,
-                                    title = "القالب المعتمد",
-                                    onSelectedIndexChange = { idx ->
-                                        templates.getOrNull(idx)?.let { viewModel.selectTemplate(it.id) }
-                                    },
-                                )
-                            }
-                        }
-
-                        Column(
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .clickable { templateExpanded = !templateExpanded }
                                 .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            TabRow(
-                                tabs = listOf("معاينة (عليه)", "معاينة (له)"),
-                                selectedTabIndex = samplePreviewDirectionIdx,
-                                onTabSelected = { samplePreviewDirectionIdx = it },
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(DesignTokens.SubCardRadius))
-                                    .background(RasidSemanticColors.whatsAppBg(isDark))
-                                    .border(
-                                        0.75.dp,
-                                        RasidSemanticColors.whatsAppGreen.copy(alpha = 0.25f),
-                                        RoundedCornerShape(DesignTokens.SubCardRadius),
-                                    )
-                                    .padding(12.dp),
-                            ) {
-                                Text(
-                                    text = previewBody,
-                                    style = RasidTypography.body,
-                                    lineHeight = 20.sp,
-                                )
-                            }
-
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                SecondaryActionButton(
-                                    text = "إدارة القوالب",
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(RasidSemanticColors.primaryBg(isDark)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.FileText,
+                                        contentDescription = null,
+                                        tint = RasidSemanticColors.primary(isDark),
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "القالب ومعاينة الرسالة",
+                                        style = RasidTypography.cardTitle,
+                                        fontSize = 14.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = if (settings.useSeparateTemplatesByDirection) {
+                                            "قوالب منفصلة (عليه / له) • $activeTemplateTitle"
+                                        } else {
+                                            activeTemplateTitle
+                                        },
+                                        style = RasidTypography.caption,
+                                        color = RasidSemanticColors.textMuted(isDark),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            Icon(
+                                imageVector = if (templateExpanded) AppIcons.ChevronUp else AppIcons.ChevronDown,
+                                contentDescription = if (templateExpanded) "طي" else "توسيع",
+                                tint = RasidSemanticColors.textMuted(isDark),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+
+                        AnimatedVisibility(
+                            visible = templateExpanded,
+                            enter = expandVertically(),
+                            exit = shrinkVertically(),
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                FintechDivider(isDark = isDark)
+                                FintechSwitchRow(
+                                    title = "رسائل منفصلة لـ (عليه) و(له)",
+                                    summary = if (settings.useSeparateTemplatesByDirection) {
+                                        "رسالة خاصة لكل طرف تلقائياً"
+                                    } else {
+                                        "قالب موحد للجميع"
+                                    },
+                                    checked = settings.useSeparateTemplatesByDirection,
+                                    onCheckedChange = viewModel::updateSeparateTemplatesByDirection,
                                     isDark = isDark,
-                                    onClick = onOpenTemplatesManager,
-                                    modifier = Modifier.weight(1f),
                                 )
-                                SecondaryActionButton(
-                                    text = "إرسال اختباري",
-                                    isDark = isDark,
-                                    containerColor = RasidSemanticColors.primaryBg(isDark),
-                                    textColor = RasidSemanticColors.primary(isDark),
-                                    onClick = onOpenTestSendDialog,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                SecondaryActionButton(
-                                    text = "السجل (${sendLogs.size})",
-                                    isDark = isDark,
-                                    onClick = onOpenLogsSheet,
-                                    modifier = Modifier.weight(0.8f),
-                                )
+                                FintechDivider(isDark = isDark)
+
+                                if (templates.isNotEmpty()) {
+                                    if (settings.useSeparateTemplatesByDirection) {
+                                        val debitIdx = templates.indexOfFirst { it.id == settings.selectedDebitTemplateId }.takeIf { it >= 0 } ?: 0
+                                        FintechSelectorPreferenceRow(
+                                            title = "قالب عملاء (عليه)",
+                                            items = templates.map { it.title },
+                                            selectedIndex = debitIdx,
+                                            isDark = isDark,
+                                            onSelectedIndexChange = { idx ->
+                                                templates.getOrNull(idx)?.let { viewModel.selectDebitTemplate(it.id) }
+                                            },
+                                        )
+                                        FintechDivider(isDark = isDark)
+                                        val creditIdx = templates.indexOfFirst { it.id == settings.selectedCreditTemplateId }.takeIf { it >= 0 } ?: 0
+                                        FintechSelectorPreferenceRow(
+                                            title = "قالب عملاء (له)",
+                                            items = templates.map { it.title },
+                                            selectedIndex = creditIdx,
+                                            isDark = isDark,
+                                            onSelectedIndexChange = { idx ->
+                                                templates.getOrNull(idx)?.let { viewModel.selectCreditTemplate(it.id) }
+                                            },
+                                        )
+                                    } else {
+                                        val selectedIdx = templates.indexOfFirst { it.id == settings.selectedTemplateId }.takeIf { it >= 0 } ?: 0
+                                        FintechSelectorPreferenceRow(
+                                            title = "القالب المعتمد",
+                                            items = templates.map { it.title },
+                                            selectedIndex = selectedIdx,
+                                            isDark = isDark,
+                                            onSelectedIndexChange = { idx ->
+                                                templates.getOrNull(idx)?.let { viewModel.selectTemplate(it.id) }
+                                            },
+                                        )
+                                    }
+                                }
+
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    FintechSegmentedBar(
+                                        tabs = listOf("معاينة (عليه)", "معاينة (له)"),
+                                        selectedIndex = samplePreviewDirectionIdx,
+                                        onSelect = { samplePreviewDirectionIdx = it },
+                                        isDark = isDark,
+                                    )
+
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(DesignTokens.SubCardRadius))
+                                            .background(RasidSemanticColors.whatsAppBg(isDark))
+                                            .border(
+                                                0.75.dp,
+                                                RasidSemanticColors.whatsAppGreen.copy(alpha = 0.25f),
+                                                RoundedCornerShape(DesignTokens.SubCardRadius),
+                                            )
+                                            .padding(12.dp),
+                                    ) {
+                                        Text(
+                                            text = previewBody,
+                                            style = RasidTypography.body,
+                                            lineHeight = 20.sp,
+                                        )
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        FintechSquircleTile(
+                                            title = "القوالب",
+                                            icon = AppIcons.FileText,
+                                            tint = RasidSemanticColors.textPrimary(isDark),
+                                            iconBg = RasidSemanticColors.subSurface(isDark),
+                                            isDark = isDark,
+                                            onClick = onOpenTemplatesManager,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        FintechSquircleTile(
+                                            title = "إرسال اختباري",
+                                            icon = AppIcons.FlaskTest,
+                                            tint = RasidSemanticColors.primary(isDark),
+                                            iconBg = RasidSemanticColors.primaryBg(isDark),
+                                            isDark = isDark,
+                                            onClick = onOpenTestSendDialog,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        FintechSquircleTile(
+                                            title = "السجل",
+                                            icon = AppIcons.History,
+                                            tint = RasidSemanticColors.whatsAppGreen,
+                                            iconBg = RasidSemanticColors.whatsAppBg(isDark),
+                                            isDark = isDark,
+                                            badgeCount = sendLogs.size,
+                                            onClick = onOpenLogsSheet,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -477,12 +778,19 @@ fun MessagingScreen(
                             }
                         }
                         if (filter != BroadcastFilter.EXCLUDED) {
-                            val allSelected = selectedReadyCount == eligibleCustomers.size && eligibleCustomers.isNotEmpty()
-                            TextButton(
+                            val visibleIds = remember(visibleEligibleCustomers) {
+                                visibleEligibleCustomers.map { it.id }.toSet()
+                            }
+                            val allSelected = visibleIds.isNotEmpty() && visibleIds.all { it in selectedIds }
+                            FintechInlineTextButton(
                                 text = if (allSelected) "إلغاء" else "الكل",
+                                color = RasidSemanticColors.primary(isDark),
                                 onClick = {
-                                    if (allSelected) viewModel.clearRecipientSelection()
-                                    else viewModel.selectAllEligible(allCustomers)
+                                    if (allSelected) {
+                                        viewModel.deselectRecipients(visibleIds)
+                                    } else {
+                                        viewModel.selectAllEligible(visibleEligibleCustomers)
+                                    }
                                 },
                             )
                         }
@@ -510,6 +818,8 @@ fun MessagingScreen(
                         customer = customer,
                         isEligible = isEligible,
                         isChecked = isChecked,
+                        isSmsDirectMode = preferredMode == AutomationMode.SMS_DIRECT,
+                        defaultCountryCode = settings.defaultCountryCode,
                         isDark = isDark,
                         onToggleSelect = {
                             if (isEligible) viewModel.toggleRecipientSelected(customer.id)
@@ -526,7 +836,9 @@ fun MessagingScreen(
                                 }
                             }
                         },
-                        onQuickWhatsApp = { viewModel.openSingleWhatsAppChat(customer) },
+                        onQuickWhatsApp = {
+                            viewModel.openSingleWhatsAppChat(customer, modeOverride = preferredMode)
+                        },
                     )
                 }
             }
@@ -545,18 +857,29 @@ fun MessagingScreen(
             Box(modifier = Modifier.padding(12.dp)) {
                 PrimaryActionButton(
                     text = when {
+                        automation.isRunning && automation.mode == AutomationMode.SMS_DIRECT ->
+                            "جاري إرسال SMS (${automation.currentIndex}/${automation.totalCount})"
                         automation.isRunning -> "جاري الإرسال (${automation.currentIndex}/${automation.totalCount})"
+                        preferredMode == AutomationMode.SMS_DIRECT -> "بدء إرسال SMS مباشر ($selectedReadyCount عميل)"
                         preferredMode == AutomationMode.FLOATING_ASSIST -> "بدء الإرسال السريع ($selectedReadyCount عميل)"
                         else -> "بدء الإرسال التلقائي ($selectedReadyCount عميل)"
                     },
                     onClick = {
                         hasAccessibility = PermissionHelper.isAccessibilityServiceEnabled(context)
                         hasOverlay = PermissionHelper.canDrawOverlays(context)
-                        val needsAccessibility = preferredMode == AutomationMode.FULL_AUTO && !hasAccessibility
-                        if (!hasOverlay || needsAccessibility) {
-                            showPermissionsDialog = true
-                        } else {
-                            showConfirmStartDialog = true
+                        hasSendSms = PermissionHelper.hasSendSmsPermission(context)
+                        hasPhoneState = PermissionHelper.hasPhoneStatePermission(context)
+                        val missingPerms = when (preferredMode) {
+                            AutomationMode.SMS_DIRECT -> !hasSendSms
+                            AutomationMode.FULL_AUTO -> !hasOverlay || !hasAccessibility ||
+                                (settings.smsFallbackWhenNotOnWhatsApp && !hasSendSms)
+                            AutomationMode.FLOATING_ASSIST -> !hasOverlay
+                        }
+                        when {
+                            missingPerms -> showPermissionsDialog = true
+                            preferredMode != AutomationMode.SMS_DIRECT && !PermissionHelper.hasInternetConnection(context) ->
+                                showOfflineDialog = true
+                            else -> showConfirmStartDialog = true
                         }
                     },
                     enabled = selectedReadyCount > 0 && !automation.isRunning,
@@ -565,172 +888,375 @@ fun MessagingScreen(
         }
     }
 
-    // Test Send Dialog (Pre-filled from Settings OR entered ad-hoc)
-    var testPhone by remember(settings.testWhatsAppPhone, showTestSendDialog) { mutableStateOf(settings.testWhatsAppPhone) }
-    var testDirIdx by remember(showTestSendDialog) { mutableIntStateOf(0) }
-    OverlayDialog(
-        show = showTestSendDialog,
-        title = "إرسال رسالة تجريبية",
-        onDismissRequest = onDismissTestSendDialog,
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            AppFormField(
-                value = testPhone,
-                onValueChange = { testPhone = it },
-                label = "رقم الاختبار (مثال: 770000000)",
-                isDark = isDark,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-            )
-            TabRow(
-                tabs = listOf("نموذج (عليه)", "نموذج (له)"),
-                selectedTabIndex = testDirIdx,
-                onTabSelected = { testDirIdx = it },
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                TextButton(
-                    text = "إغلاق",
-                    onClick = onDismissTestSendDialog,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(
-                    text = "إرسال اختباري",
-                    onClick = {
-                        viewModel.updateTestWhatsAppPhone(testPhone)
-                        viewModel.sendTestWhatsAppMessage(
-                            rawPhoneOverride = testPhone,
-                            direction = if (testDirIdx == 0) BalanceDirection.DEBIT_ON_CUSTOMER else BalanceDirection.CREDIT_TO_CUSTOMER,
-                        )
-                        onDismissTestSendDialog()
-                    },
-                    enabled = testPhone.isNotBlank(),
-                    colors = ButtonDefaults.textButtonColorsPrimary(),
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
+    if (hostModals) {
+        MessagingModalsHost(
+            viewModel = viewModel,
+            isDark = isDark,
+            showLogsSheet = showLogsSheet,
+            showTestSendDialog = showTestSendDialog,
+            activeModeOverride = preferredMode,
+            onDismissLogsSheet = onDismissLogsSheet,
+            onDismissTestSendDialog = onDismissTestSendDialog,
+        )
     }
 
+    SmsCampaignDashboardDialog(
+        show = showSmsMonitorDialog,
+        snapshot = automation,
+        isDark = isDark,
+        onTogglePause = { WhatsAppAutomationManager.togglePause() },
+        onStop = { WhatsAppAutomationManager.stopCampaign(context) },
+        onRetryFailed = { viewModel.retryFailedCampaign() },
+        onOpenFullLogs = {
+            showSmsMonitorDialog = false
+            onOpenLogsSheet()
+        },
+        onDismiss = { showSmsMonitorDialog = false },
+    )
+
     // Permissions Guide Dialog
-    OverlayDialog(
+    FintechDialog(
         show = showPermissionsDialog,
-        title = "إعداد أذونات الإرسال",
+        title = if (preferredMode == AutomationMode.SMS_DIRECT) "إذن الرسائل القصيرة SMS" else "إعداد أذونات الإرسال",
+        summary = if (preferredMode == AutomationMode.SMS_DIRECT) {
+            "امنح إذن SMS للإرسال المباشر، وإذن الهاتف لاختيار الشريحة."
+        } else {
+            "فعّل الظهور فوق التطبيقات وإمكانية الوصول للبدء."
+        },
+        isDark = isDark,
         onDismissRequest = { showPermissionsDialog = false },
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            AppCard(
-                isDark = isDark,
-                cornerRadius = DesignTokens.SubCardRadius,
-                onClick = { PermissionHelper.openOverlaySettings(context) },
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+            if (preferredMode == AutomationMode.SMS_DIRECT) {
+                AppCard(
+                    isDark = isDark,
+                    cornerRadius = DesignTokens.SubCardRadius,
+                    onClick = { smsPermissionLauncher.launch(Manifest.permission.SEND_SMS) },
                 ) {
-                    Text("1. الظهور فوق التطبيقات", style = RasidTypography.body, fontWeight = FontWeight.SemiBold)
-                    StatusPill(
-                        text = if (hasOverlay) "مفعّل ✓" else "تفعيل",
-                        textColor = if (hasOverlay) RasidSemanticColors.owedToText(isDark) else RasidSemanticColors.oweText(isDark),
-                        backgroundColor = if (hasOverlay) RasidSemanticColors.owedToBg(isDark) else RasidSemanticColors.oweBg(isDark),
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("1. إذن إرسال SMS المباشر", style = RasidTypography.body, fontWeight = FontWeight.SemiBold)
+                        StatusPill(
+                            text = if (hasSendSms) "مفعّل ✓" else "تفعيل",
+                            textColor = if (hasSendSms) RasidSemanticColors.owedToText(isDark) else RasidSemanticColors.oweText(isDark),
+                            backgroundColor = if (hasSendSms) RasidSemanticColors.owedToBg(isDark) else RasidSemanticColors.oweBg(isDark),
+                        )
+                    }
+                }
+                AppCard(
+                    isDark = isDark,
+                    cornerRadius = DesignTokens.SubCardRadius,
+                    onClick = { phoneStateLauncher.launch(Manifest.permission.READ_PHONE_STATE) },
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("2. إذن الشرائح (للهواتف بشريحتين)", style = RasidTypography.body, fontWeight = FontWeight.SemiBold)
+                        StatusPill(
+                            text = if (hasPhoneState) "مفعّل ✓" else "اختياري",
+                            textColor = if (hasPhoneState) RasidSemanticColors.owedToText(isDark) else RasidSemanticColors.primary(isDark),
+                            backgroundColor = if (hasPhoneState) RasidSemanticColors.owedToBg(isDark) else RasidSemanticColors.primaryBg(isDark),
+                        )
+                    }
+                }
+            } else {
+                AppCard(
+                    isDark = isDark,
+                    cornerRadius = DesignTokens.SubCardRadius,
+                    onClick = { PermissionHelper.openOverlaySettings(context) },
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("1. الظهور فوق التطبيقات", style = RasidTypography.body, fontWeight = FontWeight.SemiBold)
+                        StatusPill(
+                            text = if (hasOverlay) "مفعّل ✓" else "تفعيل",
+                            textColor = if (hasOverlay) RasidSemanticColors.owedToText(isDark) else RasidSemanticColors.oweText(isDark),
+                            backgroundColor = if (hasOverlay) RasidSemanticColors.owedToBg(isDark) else RasidSemanticColors.oweBg(isDark),
+                        )
+                    }
+                }
+
+                AppCard(
+                    isDark = isDark,
+                    cornerRadius = DesignTokens.SubCardRadius,
+                    onClick = { PermissionHelper.openAppDetailsSettings(context) },
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("2. السماح بالإعدادات المقيدة", style = RasidTypography.body, fontWeight = FontWeight.SemiBold)
+                        StatusPill(
+                            text = "فتح",
+                            textColor = RasidSemanticColors.primary(isDark),
+                            backgroundColor = RasidSemanticColors.primaryBg(isDark),
+                        )
+                    }
+                }
+
+                AppCard(
+                    isDark = isDark,
+                    cornerRadius = DesignTokens.SubCardRadius,
+                    onClick = { PermissionHelper.openAccessibilitySettings(context) },
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("3. خدمة إمكانية الوصول", style = RasidTypography.body, fontWeight = FontWeight.SemiBold)
+                        StatusPill(
+                            text = if (hasAccessibility) "مفعّل ✓" else "تفعيل",
+                            textColor = if (hasAccessibility) RasidSemanticColors.owedToText(isDark) else RasidSemanticColors.oweText(isDark),
+                            backgroundColor = if (hasAccessibility) RasidSemanticColors.owedToBg(isDark) else RasidSemanticColors.oweBg(isDark),
+                        )
+                    }
+                }
+
+                if (settings.smsFallbackWhenNotOnWhatsApp) {
+                    AppCard(
+                        isDark = isDark,
+                        cornerRadius = DesignTokens.SubCardRadius,
+                        onClick = { smsPermissionLauncher.launch(Manifest.permission.SEND_SMS) },
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("4. إذن إرسال SMS تلقائياً", style = RasidTypography.body, fontWeight = FontWeight.SemiBold)
+                            StatusPill(
+                                text = if (hasSendSms) "مفعّل ✓" else "تفعيل",
+                                textColor = if (hasSendSms) RasidSemanticColors.owedToText(isDark) else RasidSemanticColors.warningText(isDark),
+                                backgroundColor = if (hasSendSms) RasidSemanticColors.owedToBg(isDark) else RasidSemanticColors.warningBg(isDark),
+                            )
+                        }
+                    }
+                }
+
+                if (hasOverlay && selectedReadyCount > 0) {
+                    PrimaryActionButton(
+                        text = "بدء بالوضع العائم فوراً ($selectedReadyCount)",
+                        onClick = {
+                            viewModel.setSelectedMessagingMode(AutomationMode.FLOATING_ASSIST)
+                            showPermissionsDialog = false
+                            viewModel.startWhatsAppCampaign(AutomationMode.FLOATING_ASSIST)
+                        },
                     )
                 }
             }
 
-            AppCard(
-                isDark = isDark,
-                cornerRadius = DesignTokens.SubCardRadius,
-                onClick = { PermissionHelper.openAppDetailsSettings(context) },
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("2. السماح بالإعدادات المقيدة", style = RasidTypography.body, fontWeight = FontWeight.SemiBold)
-                    StatusPill(
-                        text = "فتح",
-                        textColor = RasidSemanticColors.primary(isDark),
-                        backgroundColor = RasidSemanticColors.primaryBg(isDark),
-                    )
-                }
-            }
-
-            AppCard(
-                isDark = isDark,
-                cornerRadius = DesignTokens.SubCardRadius,
-                onClick = { PermissionHelper.openAccessibilitySettings(context) },
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("3. خدمة إمكانية الوصول", style = RasidTypography.body, fontWeight = FontWeight.SemiBold)
-                    StatusPill(
-                        text = if (hasAccessibility) "مفعّل ✓" else "تفعيل",
-                        textColor = if (hasAccessibility) RasidSemanticColors.owedToText(isDark) else RasidSemanticColors.oweText(isDark),
-                        backgroundColor = if (hasAccessibility) RasidSemanticColors.owedToBg(isDark) else RasidSemanticColors.oweBg(isDark),
-                    )
-                }
-            }
-
-            if (hasOverlay && selectedReadyCount > 0) {
-                PrimaryActionButton(
-                    text = "بدء بالوضع العائم فوراً ($selectedReadyCount)",
-                    onClick = {
-                        preferredMode = AutomationMode.FLOATING_ASSIST
-                        showPermissionsDialog = false
-                        viewModel.startWhatsAppCampaign(AutomationMode.FLOATING_ASSIST)
-                    },
-                )
-            }
-
-            TextButton(
+            SecondaryActionButton(
                 text = "إغلاق",
+                isDark = isDark,
                 onClick = { showPermissionsDialog = false },
                 modifier = Modifier.fillMaxWidth(),
             )
         }
     }
 
-    val confirmDesc = if (preferredMode == AutomationMode.FULL_AUTO) {
-        "سيتم إرسال الرسائل إلى $selectedReadyCount عميل تلقائياً بالكامل بفاصل ${settings.delayBetweenMessagesSec} ثوانٍ."
-    } else {
-        "سيتم فتح محادثة كل عميل من الـ $selectedReadyCount بالرسالة المخصصة مع زر عائم للانتقال السريع للتالي."
+    FintechDialog(
+        show = showOfflineDialog,
+        title = "لا يوجد اتصال بالإنترنت",
+        summary = "يلزم اتصال بالإنترنت لإرسال رسائل واتساب. يمكنك التحويل إلى SMS مباشر دون إنترنت.",
+        isDark = isDark,
+        onDismissRequest = { showOfflineDialog = false },
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                SecondaryActionButton(
+                    text = "إلغاء",
+                    isDark = isDark,
+                    onClick = { showOfflineDialog = false },
+                    modifier = Modifier.weight(1f),
+                )
+                SecondaryActionButton(
+                    text = "إرسال عبر SMS",
+                    isDark = isDark,
+                    containerColor = RasidSemanticColors.primary(isDark),
+                    textColor = Color.White,
+                    onClick = {
+                        showOfflineDialog = false
+                        viewModel.setSelectedMessagingMode(AutomationMode.SMS_DIRECT)
+                        hasSendSms = PermissionHelper.hasSendSmsPermission(context)
+                        if (hasSendSms) {
+                            showConfirmStartDialog = true
+                        } else {
+                            showPermissionsDialog = true
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                FintechInlineTextButton(
+                    text = "متابعة بواتساب على أي حال",
+                    color = RasidSemanticColors.textSecondary(isDark),
+                    onClick = {
+                        showOfflineDialog = false
+                        showConfirmStartDialog = true
+                    },
+                )
+            }
+        }
     }
-    OverlayDialog(
+
+    val confirmDesc = when {
+        preferredMode == AutomationMode.SMS_DIRECT ->
+            "إرسال SMS مباشرة إلى $selectedReadyCount عميل (${filter.label})."
+        preferredMode == AutomationMode.FULL_AUTO && settings.smsFallbackWhenNotOnWhatsApp ->
+            "إرسال تلقائي إلى $selectedReadyCount عميل (${filter.label}) بفاصل ${settings.delayBetweenMessagesSec} ث، مع SMS عند غياب واتساب."
+        preferredMode == AutomationMode.FULL_AUTO ->
+            "إرسال تلقائي إلى $selectedReadyCount عميل (${filter.label}) بفاصل ${settings.delayBetweenMessagesSec} ث."
+        else ->
+            "إرسال سريع بالزر العائم إلى $selectedReadyCount عميل (${filter.label})."
+    }
+    FintechDialog(
         show = showConfirmStartDialog,
-        title = if (preferredMode == AutomationMode.FULL_AUTO) "تأكيد الإرسال التلقائي" else "تأكيد الإرسال السريع",
+        title = when (preferredMode) {
+            AutomationMode.SMS_DIRECT -> "تأكيد الإرسال المباشر SMS"
+            AutomationMode.FULL_AUTO -> "تأكيد الإرسال التلقائي"
+            AutomationMode.FLOATING_ASSIST -> "تأكيد الإرسال السريع"
+        },
         summary = confirmDesc,
+        isDark = isDark,
         onDismissRequest = { showConfirmStartDialog = false },
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            TextButton(
-                text = "إلغاء",
-                onClick = { showConfirmStartDialog = false },
-                modifier = Modifier.weight(1f),
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (selectedIncompletePhoneCount > 0) {
+                StatusPill(
+                    text = "تنبيه: $selectedIncompletePhoneCount عميل برقم ناقص الطول",
+                    textColor = RasidSemanticColors.warningText(isDark),
+                    backgroundColor = RasidSemanticColors.warningBg(isDark),
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                SecondaryActionButton(
+                    text = "إلغاء",
+                    isDark = isDark,
+                    onClick = { showConfirmStartDialog = false },
+                    modifier = Modifier.weight(1f),
+                )
+                SecondaryActionButton(
+                    text = "ابدأ الآن",
+                    isDark = isDark,
+                    containerColor = RasidSemanticColors.primary(isDark),
+                    textColor = Color.White,
+                    onClick = {
+                        showConfirmStartDialog = false
+                        val ok = viewModel.startWhatsAppCampaign(preferredMode)
+                        if (ok && preferredMode == AutomationMode.SMS_DIRECT) {
+                            showSmsMonitorDialog = true
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun MessagingModalsHost(
+    viewModel: MainViewModel,
+    isDark: Boolean,
+    showLogsSheet: Boolean,
+    showTestSendDialog: Boolean,
+    activeModeOverride: AutomationMode? = null,
+    onDismissLogsSheet: () -> Unit,
+    onDismissTestSendDialog: () -> Unit,
+) {
+    val settings by viewModel.settings.collectAsState()
+    val sendLogs by viewModel.sendLogs.collectAsState()
+
+    var testPhone by remember(settings.testWhatsAppPhone, showTestSendDialog) {
+        mutableStateOf(settings.testWhatsAppPhone)
+    }
+    var testDirIdx by remember(showTestSendDialog) { mutableIntStateOf(0) }
+    val isSmsDirectMode = activeModeOverride == AutomationMode.SMS_DIRECT ||
+        (activeModeOverride == null && settings.whatsAppAppMode == WhatsAppAppMode.SMS_DIRECT)
+    val channelLabel = if (isSmsDirectMode) "رسالة SMS" else "رسالة واتساب"
+
+    FintechDialog(
+        show = showTestSendDialog,
+        title = "إرسال تجربة ($channelLabel)",
+        summary = "اختبر القالب على رقم محدد.",
+        isDark = isDark,
+        onDismissRequest = onDismissTestSendDialog,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            AppFormField(
+                value = testPhone,
+                onValueChange = { testPhone = it },
+                label = "رقم الاختبار",
+                placeholder = "مثال: 77xxxxxxx",
+                isDark = isDark,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
             )
-            TextButton(
-                text = "ابدأ الآن",
-                onClick = {
-                    showConfirmStartDialog = false
-                    viewModel.startWhatsAppCampaign(preferredMode)
-                },
-                colors = ButtonDefaults.textButtonColorsPrimary(),
-                modifier = Modifier.weight(1f),
+            FintechSegmentedBar(
+                tabs = listOf("نموذج (عليه)", "نموذج (له)"),
+                selectedIndex = testDirIdx,
+                onSelect = { testDirIdx = it },
+                isDark = isDark,
             )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                SecondaryActionButton(
+                    text = "إغلاق",
+                    isDark = isDark,
+                    onClick = onDismissTestSendDialog,
+                    modifier = Modifier.weight(1f),
+                )
+                SecondaryActionButton(
+                    text = "إرسال اختباري",
+                    isDark = isDark,
+                    containerColor = RasidSemanticColors.primary(isDark),
+                    textColor = Color.White,
+                    enabled = testPhone.isNotBlank(),
+                    onClick = {
+                        viewModel.updateTestWhatsAppPhone(testPhone)
+                        viewModel.sendTestWhatsAppMessage(
+                            rawPhoneOverride = testPhone,
+                            direction = if (testDirIdx == 0) BalanceDirection.DEBIT_ON_CUSTOMER else BalanceDirection.CREDIT_TO_CUSTOMER,
+                            modeOverride = activeModeOverride,
+                        )
+                        onDismissTestSendDialog()
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
     }
 
@@ -744,10 +1270,277 @@ fun MessagingScreen(
 }
 
 @Composable
+private fun SmsCampaignDashboardDialog(
+    show: Boolean,
+    snapshot: AutomationSnapshot,
+    isDark: Boolean,
+    onTogglePause: () -> Unit,
+    onStop: () -> Unit,
+    onRetryFailed: () -> Unit,
+    onOpenFullLogs: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val title = when {
+        snapshot.isRunning -> "حملة SMS المباشرة"
+        snapshot.phase == AutomationPhase.COMPLETED -> "تقرير إرسال SMS"
+        snapshot.phase == AutomationPhase.STOPPED -> "تقرير الحملة الموقوفة"
+        else -> "متابعة إرسال SMS"
+    }
+    var reportFilterIdx by remember(show) { mutableIntStateOf(0) }
+    FintechDialog(
+        show = show,
+        title = title,
+        summary = snapshot.activeSimLabel.ifEmpty { "الشريحة الافتراضية" },
+        isDark = isDark,
+        onDismissRequest = onDismiss,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            val total = snapshot.totalCount.coerceAtLeast(1)
+            val progress = (snapshot.currentIndex.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(7.dp)
+                    .clip(RoundedCornerShape(50)),
+                color = RasidSemanticColors.owedToText(isDark),
+                trackColor = RasidSemanticColors.subSurface(isDark),
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                SmsCounterTile(
+                    label = "تم التسليم",
+                    count = snapshot.smsSentCount,
+                    tint = RasidSemanticColors.owedToText(isDark),
+                    bg = RasidSemanticColors.owedToBg(isDark),
+                    modifier = Modifier.weight(1f),
+                )
+                SmsCounterTile(
+                    label = "فشل",
+                    count = snapshot.failedCount,
+                    tint = RasidSemanticColors.oweText(isDark),
+                    bg = RasidSemanticColors.oweBg(isDark),
+                    modifier = Modifier.weight(1f),
+                )
+                SmsCounterTile(
+                    label = "المتبقي",
+                    count = (snapshot.totalCount - snapshot.currentIndex).coerceAtLeast(0),
+                    tint = RasidSemanticColors.primary(isDark),
+                    bg = RasidSemanticColors.primaryBg(isDark),
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            if (snapshot.isRunning && snapshot.currentCustomerName.isNotEmpty()) {
+                AppCard(isDark = isDark, cornerRadius = DesignTokens.SubCardRadius) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(11.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = snapshot.currentCustomerName,
+                                style = RasidTypography.cardTitle,
+                                fontSize = 13.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            LtrPhoneText(phone = snapshot.currentPhone, fontSizeSp = 11.5f)
+                        }
+                        if (snapshot.currentMessagePreview.isNotEmpty()) {
+                            Text(
+                                text = snapshot.currentMessagePreview,
+                                style = RasidTypography.caption,
+                                color = RasidSemanticColors.textSecondary(isDark),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Text(
+                            text = snapshot.statusText,
+                            style = RasidTypography.badge,
+                            color = RasidSemanticColors.primary(isDark),
+                        )
+                    }
+                }
+            } else if (snapshot.statusText.isNotEmpty()) {
+                Text(
+                    text = snapshot.statusText,
+                    style = RasidTypography.body,
+                    color = RasidSemanticColors.textSecondary(isDark),
+                )
+            }
+
+            if (snapshot.reportItems.isNotEmpty()) {
+                val failedItemsCount = remember(snapshot.reportItems) { snapshot.reportItems.count { !it.success } }
+                val displayedReportItems = remember(snapshot.reportItems, reportFilterIdx) {
+                    if (reportFilterIdx == 1) snapshot.reportItems.filter { !it.success } else snapshot.reportItems
+                }
+                FintechSegmentedBar(
+                    tabs = listOf("الكل (${snapshot.reportItems.size})", "فاشلة ($failedItemsCount)"),
+                    selectedIndex = reportFilterIdx,
+                    onSelect = { reportFilterIdx = it },
+                    isDark = isDark,
+                )
+                if (displayedReportItems.isEmpty()) {
+                    Text(
+                        text = "لا توجد حالات فاشلة ✓",
+                        style = RasidTypography.body,
+                        color = RasidSemanticColors.owedToText(isDark),
+                        modifier = Modifier.padding(vertical = 8.dp),
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 210.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        items(displayedReportItems, key = { "${it.customerId}_${it.timestamp}" }) { item ->
+                        AppCard(isDark = isDark, cornerRadius = 12.dp) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = item.customerName,
+                                        style = RasidTypography.cardTitle,
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = item.detail,
+                                        style = RasidTypography.badge,
+                                        color = RasidSemanticColors.textMuted(isDark),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                StatusPill(
+                                    text = if (item.success) "تم ✓ (${item.partsCount})" else "فشل ✕",
+                                    textColor = if (item.success) RasidSemanticColors.owedToText(isDark) else RasidSemanticColors.oweText(isDark),
+                                    backgroundColor = if (item.success) RasidSemanticColors.owedToBg(isDark) else RasidSemanticColors.oweBg(isDark),
+                                )
+                            }
+                        }
+                    }
+                    }
+                }
+            }
+
+            if (snapshot.isRunning) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SecondaryActionButton(
+                        text = if (snapshot.isPaused) "استئناف" else "إيقاف مؤقت",
+                        isDark = isDark,
+                        onClick = onTogglePause,
+                        modifier = Modifier.weight(1f),
+                    )
+                    SecondaryActionButton(
+                        text = "إيقاف الحملة",
+                        isDark = isDark,
+                        containerColor = RasidSemanticColors.oweBg(isDark),
+                        textColor = RasidSemanticColors.oweText(isDark),
+                        onClick = onStop,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (snapshot.failedCount > 0) {
+                        SecondaryActionButton(
+                            text = "إعادة الفاشلة (${snapshot.failedCount})",
+                            isDark = isDark,
+                            containerColor = RasidSemanticColors.warningBg(isDark),
+                            textColor = RasidSemanticColors.warningText(isDark),
+                            onClick = onRetryFailed,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    SecondaryActionButton(
+                        text = "السجل الكامل",
+                        isDark = isDark,
+                        containerColor = RasidSemanticColors.primaryBg(isDark),
+                        textColor = RasidSemanticColors.primary(isDark),
+                        onClick = onOpenFullLogs,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+
+            SecondaryActionButton(
+                text = "إغلاق",
+                isDark = isDark,
+                onClick = onDismiss,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SmsCounterTile(
+    label: String,
+    count: Int,
+    tint: Color,
+    bg: Color,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(bg)
+            .padding(vertical = 8.dp, horizontal = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = count.toString(),
+            style = RasidTypography.cardTitle,
+            fontSize = 16.sp,
+            color = tint,
+        )
+        Text(
+            text = label,
+            style = RasidTypography.badge,
+            color = tint,
+            maxLines = 1,
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 private fun RecipientRowCard(
     customer: CustomerEntity,
     isEligible: Boolean,
     isChecked: Boolean,
+    isSmsDirectMode: Boolean,
+    defaultCountryCode: String,
     isDark: Boolean,
     onToggleSelect: () -> Unit,
     onToggleExclude: () -> Unit,
@@ -771,29 +1564,37 @@ private fun RecipientRowCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Checkbox(
-                    state = if (isChecked) ToggleableState.On else ToggleableState.Off,
-                    onClick = if (isEligible) onToggleSelect else null,
+                FintechCheckCircle(
+                    checked = isChecked,
+                    onToggle = if (isEligible) onToggleSelect else null,
+                    isDark = isDark,
                     enabled = isEligible,
                 )
 
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
                         text = customer.name,
                         style = RasidTypography.cardTitle,
                         fontSize = 14.5.sp,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
+                    FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         if (customer.phone.isNotEmpty()) {
-                            LtrPhoneText(phone = customer.phone, fontSizeSp = 13f)
+                            LtrPhoneText(phone = customer.phone, fontSizeSp = 12f)
+                            if (NormalizationUtils.isLikelyIncompleteMobilePhone(customer.normalizedPhone, defaultCountryCode)) {
+                                StatusPill(
+                                    text = "رقم ناقص",
+                                    textColor = RasidSemanticColors.warningText(isDark),
+                                    backgroundColor = RasidSemanticColors.warningBg(isDark),
+                                )
+                            }
                         } else {
                             StatusPill(
                                 text = "بدون رقم",
@@ -813,6 +1614,11 @@ private fun RecipientRowCard(
                                 text = "تم الإرسال ✓",
                                 textColor = RasidSemanticColors.owedToText(isDark),
                                 backgroundColor = RasidSemanticColors.owedToBg(isDark),
+                            )
+                            customer.lastMessageStatus == "SMS_SENT" -> StatusPill(
+                                text = "تم إرسال SMS ✓",
+                                textColor = RasidSemanticColors.primary(isDark),
+                                backgroundColor = RasidSemanticColors.primaryBg(isDark),
                             )
                             customer.lastMessageStatus == "FAILED" -> StatusPill(
                                 text = "فشل ✕",
@@ -874,7 +1680,7 @@ private fun RecipientRowCard(
                 }
             }
 
-            HorizontalDivider()
+            FintechDivider(isDark = isDark)
 
             Row(
                 modifier = Modifier
@@ -902,10 +1708,10 @@ private fun RecipientRowCard(
                             onClick = onQuickCall,
                         )
                         RecipientActionPill(
-                            label = "واتساب",
-                            icon = AppIcons.Send,
-                            textColor = RasidSemanticColors.whatsAppGreen,
-                            bgColor = RasidSemanticColors.whatsAppBg(isDark),
+                            label = if (isSmsDirectMode) "SMS" else "واتساب",
+                            icon = if (isSmsDirectMode) AppIcons.MessageCircle else AppIcons.Send,
+                            textColor = if (isSmsDirectMode) RasidSemanticColors.primary(isDark) else RasidSemanticColors.whatsAppGreen,
+                            bgColor = if (isSmsDirectMode) RasidSemanticColors.primaryBg(isDark) else RasidSemanticColors.whatsAppBg(isDark),
                             onClick = onQuickWhatsApp,
                         )
                     }
@@ -925,10 +1731,12 @@ private fun RecipientActionPill(
 ) {
     Row(
         modifier = Modifier
+            .heightIn(min = 36.dp)
             .clip(RoundedCornerShape(50))
             .background(bgColor)
+            .semantics { role = Role.Button }
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 5.dp),
+            .padding(horizontal = 11.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -956,11 +1764,31 @@ private fun SendLogsBottomSheet(
     onDismiss: () -> Unit,
 ) {
     val fmt = remember { SimpleDateFormat("dd-MM HH:mm", Locale.US) }
-    OverlayBottomSheet(
+    var filterIdx by remember(show) { mutableIntStateOf(0) }
+    var showClearConfirm by remember { mutableStateOf(false) }
+
+    val sentCount = remember(logs) { logs.count { it.status == "SENT" || it.status == "SMS_SENT" } }
+    val failedCount = remember(logs) { logs.count { it.status == "FAILED" } }
+    val filteredLogs = remember(logs, filterIdx) {
+        when (filterIdx) {
+            1 -> logs.filter { it.status == "SENT" || it.status == "SMS_SENT" }
+            2 -> logs.filter { it.status == "FAILED" }
+            else -> logs
+        }
+    }
+
+    FintechBottomSheet(
         show = show,
         title = "سجل الإرسال",
+        isDark = isDark,
         endAction = if (logs.isNotEmpty()) {
-            { TextButton(text = "مسح", onClick = onClear) }
+            {
+                FintechInlineTextButton(
+                    text = "مسح",
+                    color = RasidSemanticColors.oweText(isDark),
+                    onClick = { showClearConfirm = true },
+                )
+            }
         } else null,
         onDismissRequest = onDismiss,
     ) {
@@ -969,40 +1797,103 @@ private fun SendLogsBottomSheet(
                 EmptyStateCard(icon = AppIcons.Send, title = "لا يوجد سجل إرسال بعد", isDark = isDark)
             }
         } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                items(logs, key = { it.id }) { log ->
-                    AppCard(isDark = isDark, cornerRadius = DesignTokens.SubCardRadius) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(log.customerName, style = RasidTypography.cardTitle, fontSize = 14.sp)
-                                LtrPhoneText(phone = log.phone, fontSizeSp = 13f)
-                                if (!log.errorReason.isNullOrEmpty()) {
-                                    Text(log.errorReason, style = RasidTypography.badge, color = RasidSemanticColors.oweText(isDark))
+                FintechSegmentedBar(
+                    tabs = listOf("الكل (${logs.size})", "نجح ($sentCount)", "فشل ($failedCount)"),
+                    selectedIndex = filterIdx,
+                    onSelect = { filterIdx = it },
+                    isDark = isDark,
+                )
+                if (filteredLogs.isEmpty()) {
+                    EmptyStateCard(
+                        icon = AppIcons.Send,
+                        title = "لا توجد سجلات في هذا التصنيف",
+                        isDark = isDark,
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false),
+                        contentPadding = PaddingValues(bottom = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(filteredLogs, key = { it.id }) { log ->
+                            AppCard(isDark = isDark, cornerRadius = DesignTokens.SubCardRadius) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(log.customerName, style = RasidTypography.cardTitle, fontSize = 14.sp)
+                                        LtrPhoneText(phone = log.phone, fontSizeSp = 12f)
+                                        if (!log.errorReason.isNullOrEmpty()) {
+                                            Text(
+                                                text = log.errorReason,
+                                                style = RasidTypography.badge,
+                                                color = if (log.status == "SMS_SENT") {
+                                                    RasidSemanticColors.primary(isDark)
+                                                } else {
+                                                    RasidSemanticColors.oweText(isDark)
+                                                },
+                                            )
+                                        }
+                                    }
+                                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        val (statusLabel, tc, bg) = when (log.status) {
+                                            "SENT" -> Triple("نجح ✓", RasidSemanticColors.owedToText(isDark), RasidSemanticColors.owedToBg(isDark))
+                                            "SMS_SENT" -> Triple("SMS ✓", RasidSemanticColors.primary(isDark), RasidSemanticColors.primaryBg(isDark))
+                                            "SKIPPED" -> Triple("تخطي", RasidSemanticColors.warningText(isDark), RasidSemanticColors.warningBg(isDark))
+                                            else -> Triple("فشل ✕", RasidSemanticColors.oweText(isDark), RasidSemanticColors.oweBg(isDark))
+                                        }
+                                        StatusPill(text = statusLabel, textColor = tc, backgroundColor = bg)
+                                        Text(fmt.format(Date(log.timestamp)), style = RasidTypography.badge, color = RasidSemanticColors.textMuted(isDark))
+                                    }
                                 }
-                            }
-                            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                val (statusLabel, tc, bg) = when (log.status) {
-                                    "SENT" -> Triple("نجح ✓", RasidSemanticColors.owedToText(isDark), RasidSemanticColors.owedToBg(isDark))
-                                    "SKIPPED" -> Triple("تخطي", RasidSemanticColors.warningText(isDark), RasidSemanticColors.warningBg(isDark))
-                                    else -> Triple("فشل ✕", RasidSemanticColors.oweText(isDark), RasidSemanticColors.oweBg(isDark))
-                                }
-                                StatusPill(text = statusLabel, textColor = tc, backgroundColor = bg)
-                                Text(fmt.format(Date(log.timestamp)), style = RasidTypography.badge, color = RasidSemanticColors.textMuted(isDark))
                             }
                         }
                     }
                 }
             }
+        }
+    }
+
+    FintechDialog(
+        show = showClearConfirm,
+        title = "مسح سجل الإرسال",
+        summary = "سيتم حذف جميع السجلات (${logs.size}).",
+        isDark = isDark,
+        onDismissRequest = { showClearConfirm = false },
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            SecondaryActionButton(
+                text = "إلغاء",
+                isDark = isDark,
+                onClick = { showClearConfirm = false },
+                modifier = Modifier.weight(1f),
+            )
+            SecondaryActionButton(
+                text = "مسح الكل",
+                isDark = isDark,
+                containerColor = RasidSemanticColors.oweText(isDark),
+                textColor = Color.White,
+                onClick = {
+                    showClearConfirm = false
+                    onClear()
+                },
+                modifier = Modifier.weight(1f),
+            )
         }
     }
 }

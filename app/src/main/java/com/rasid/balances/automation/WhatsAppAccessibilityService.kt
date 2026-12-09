@@ -90,32 +90,69 @@ class WhatsAppAccessibilityService : AccessibilityService() {
 
     private fun detectAndDismissErrorDialog(root: AccessibilityNodeInfo, attemptId: Long): Boolean {
         val allNodes = collectNodes(root)
-        val hasNotOnWhatsAppText = allNodes.any { node ->
-            val text = node.text?.toString()?.lowercase().orEmpty()
-            text.contains("isn't on whatsapp") ||
-                text.contains("is not on whatsapp") ||
-                text.contains("ليس على واتساب") ||
-                text.contains("غير مسجل") ||
-                text.contains("غير موجود على واتساب") ||
-                text.contains("phone number shared via url is invalid") ||
-                text.contains("رقم الهاتف") && text.contains("غير صالح")
+        var detectedError = WhatsAppDialogError.NONE
+        for (node in allNodes) {
+            val e1 = WhatsAppErrorDetector.detectDialogError(node.text?.toString().orEmpty())
+            val e2 = WhatsAppErrorDetector.detectDialogError(node.contentDescription?.toString().orEmpty())
+            val candidate = when {
+                e1 == WhatsAppDialogError.NO_INTERNET || e2 == WhatsAppDialogError.NO_INTERNET -> WhatsAppDialogError.NO_INTERNET
+                e1 == WhatsAppDialogError.INVALID_PHONE || e2 == WhatsAppDialogError.INVALID_PHONE -> WhatsAppDialogError.INVALID_PHONE
+                e1 == WhatsAppDialogError.NOT_ON_WHATSAPP || e2 == WhatsAppDialogError.NOT_ON_WHATSAPP -> WhatsAppDialogError.NOT_ON_WHATSAPP
+                else -> WhatsAppDialogError.NONE
+            }
+            if (candidate == WhatsAppDialogError.NO_INTERNET) {
+                detectedError = candidate
+                break
+            }
+            if (candidate != WhatsAppDialogError.NONE) {
+                detectedError = candidate
+            }
         }
-        if (!hasNotOnWhatsAppText) return false
+        if (detectedError == WhatsAppDialogError.NONE) return false
+
+        pendingClickRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingClickRunnable = null
 
         val okButton = allNodes.firstOrNull { node ->
             val id = node.viewIdResourceName.orEmpty()
             val text = node.text?.toString()?.trim().orEmpty()
-            node.isClickable && (
+            val desc = node.contentDescription?.toString()?.trim().orEmpty()
+            val isOkLabel = text.equals("OK", ignoreCase = true) ||
+                text == "موافق" ||
+                text == "تم" ||
+                desc.equals("OK", ignoreCase = true) ||
+                desc == "موافق"
+            hasClickableTarget(node) && (
                 id.endsWith(":id/ok_button") ||
                     id == "android:id/button1" ||
-                    text.equals("OK", ignoreCase = true) ||
-                    text == "موافق" ||
-                    text == "تم"
+                    isOkLabel
                 )
         }
-        okButton?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        val dismissed = okButton?.let { performRobustClick(it) } ?: false
+        if (!dismissed) {
+            performGlobalAction(GLOBAL_ACTION_BACK)
+        }
         lastHandledAttemptId = attemptId
-        WhatsAppAutomationManager.onErrorDetectedByAccessibility(attemptId, "الرقم غير مسجل في واتساب")
+        when (detectedError) {
+            WhatsAppDialogError.NO_INTERNET -> {
+                WhatsAppAutomationManager.onNetworkOfflineDetectedByAccessibility(attemptId)
+            }
+            WhatsAppDialogError.NOT_ON_WHATSAPP -> {
+                WhatsAppAutomationManager.onErrorDetectedByAccessibility(
+                    attemptId = attemptId,
+                    reason = "الرقم غير مسجل في واتساب",
+                    isNotOnWhatsApp = true,
+                )
+            }
+            WhatsAppDialogError.INVALID_PHONE -> {
+                WhatsAppAutomationManager.onErrorDetectedByAccessibility(
+                    attemptId = attemptId,
+                    reason = "رقم الهاتف غير صالح — تحقق من طول الرقم",
+                    isNotOnWhatsApp = false,
+                )
+            }
+            WhatsAppDialogError.NONE -> Unit
+        }
         return true
     }
 

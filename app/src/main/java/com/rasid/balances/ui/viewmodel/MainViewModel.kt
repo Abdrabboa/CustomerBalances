@@ -7,10 +7,16 @@ import android.net.Uri
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.rasid.balances.BuildConfig
 import com.rasid.balances.RasidApplication
 import com.rasid.balances.automation.AutomationMode
 import com.rasid.balances.automation.AutomationSnapshot
+import com.rasid.balances.automation.DirectSmsSender
 import com.rasid.balances.automation.WhatsAppAutomationManager
+import com.rasid.balances.update.AppUpdateInfo
+import com.rasid.balances.update.AppUpdater
+import com.rasid.balances.update.UpdateCheckResult
+import java.io.File
 import com.rasid.balances.data.local.BalanceTransactionEntity
 import com.rasid.balances.data.local.CustomerEntity
 import com.rasid.balances.data.local.CustomerPhoneHistoryEntity
@@ -116,6 +122,7 @@ data class ImportUiState(
     val selectedSheetIndex: Int = 0,
     val headerRowIndex: Int = -1,
     val columnRoles: Map<Int, ColumnRole> = emptyMap(),
+    val overrideCurrency: String? = null,
     val previewItems: List<ParsedCsvCustomer> = emptyList(),
     val unreadableRows: List<ImportSkippedRow> = emptyList(),
     val duplicateFileBatch: ImportBatchEntity? = null,
@@ -181,7 +188,32 @@ data class UiToastBanner(
     val isError: Boolean = false,
 )
 
+enum class AppUpdatePhase {
+    IDLE,
+    CHECKING,
+    UP_TO_DATE,
+    AVAILABLE,
+    DOWNLOADING,
+    READY_TO_INSTALL,
+    ERROR,
+}
+
+data class AppUpdateUiState(
+    val phase: AppUpdatePhase = AppUpdatePhase.IDLE,
+    val showDialog: Boolean = false,
+    val info: AppUpdateInfo? = null,
+    val downloadPercent: Int = 0,
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = 0L,
+    val downloadedApkPath: String = "",
+    val signatureMatchesCurrent: Boolean = true,
+    val needsUnknownSourcesPermission: Boolean = false,
+    val errorMessage: String? = null,
+)
+
 data class CustomersStats(
+    val currency: String = "ريال يمني",
+    val currencyCustomerCount: Int = 0,
     val totalCount: Int = 0,
     val totalReceivable: Double = 0.0,
     val totalPayable: Double = 0.0,
@@ -200,7 +232,9 @@ data class CustomersStats(
     val netBalance: Double get() = totalReceivable - totalPayable
     val withPhoneCount: Int get() = (totalCount - missingPhoneCount).coerceAtLeast(0)
     val phoneCoveragePercent: Int
-        get() = if (totalCount > 0) ((withPhoneCount * 100) / totalCount) else 0
+        get() = if (totalCount > 0) (((totalCount - archivedPhoneMissingSafe()).coerceAtLeast(0) * 100) / totalCount) else 0
+
+    private fun archivedPhoneMissingSafe(): Int = missingPhoneCount
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -255,10 +289,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _customerSort,
         settings,
     ) { list, query, filter, sort, st ->
-        val q = query.trim()
-        val qNorm = if (q.isNotEmpty()) NormalizationUtils.normalizeName(q) else ""
-        val qDigits = NormalizationUtils.toAsciiDigits(q).filter { it.isDigit() }
-
         val filtered = list.filter { c ->
             val matchesFilter = when (filter) {
                 CustomerFilterTab.ARCHIVED -> c.isArchived
@@ -270,11 +300,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 CustomerFilterTab.NO_PHONE -> !c.isArchived && c.normalizedPhone.isEmpty()
             }
             if (!matchesFilter) return@filter false
-            if (q.isEmpty()) return@filter true
-
-            c.normalizedName.contains(qNorm) ||
-                c.name.contains(q, ignoreCase = true) ||
-                (qDigits.isNotEmpty() && (c.normalizedPhone.contains(qDigits) || c.phone.contains(qDigits)))
+            NormalizationUtils.matchesCustomerSearch(
+                name = c.name,
+                phone = c.phone,
+                normalizedPhone = c.normalizedPhone,
+                query = query,
+            )
         }
 
         when (sort) {
@@ -287,12 +318,46 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val customerStats: StateFlow<CustomersStats> = combine(allCustomers, settings) { list, st ->
+    private val _selectedStatsCurrency = MutableStateFlow<String?>(null)
+    val availableCurrencies: StateFlow<List<String>> = combine(allCustomers, settings) { list, st ->
+        val active = list.filter { !it.isArchived }
+        val grouped = active.groupingBy { it.currency.ifBlank { st.defaultCurrency } }.eachCount()
+        val sorted = grouped.entries
+            .sortedWith(
+                compareByDescending<Map.Entry<String, Int>> { it.key == st.defaultCurrency }
+                    .thenByDescending { it.value },
+            )
+            .map { it.key }
+        sorted.ifEmpty { listOf(st.defaultCurrency) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), listOf("ريال يمني"))
+
+    val activeStatsCurrency: StateFlow<String> = combine(
+        availableCurrencies,
+        _selectedStatsCurrency,
+        settings,
+    ) { list, chosen, st ->
+        when {
+            chosen != null && chosen in list -> chosen
+            st.defaultCurrency in list -> st.defaultCurrency
+            else -> list.firstOrNull() ?: st.defaultCurrency
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "ريال يمني")
+
+    fun setSelectedStatsCurrency(currency: String) {
+        _selectedStatsCurrency.value = currency
+    }
+
+    val customerStats: StateFlow<CustomersStats> = combine(
+        allCustomers,
+        settings,
+        activeStatsCurrency,
+    ) { list, st, targetCurrency ->
         var oweSum = 0.0
         var owedToSum = 0.0
         var oweCount = 0
         var owedToCount = 0
         var settledCount = 0
+        var currencyCustomerCount = 0
         var noPhone = 0
         var overdueCount = 0
         var overdueTotal = 0.0
@@ -307,6 +372,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 archivedCount++
                 continue
             }
+            if (c.normalizedPhone.isEmpty()) noPhone++
+            if (c.hasDualSides) dualSideCount++
+            if (c.pendingPhoneConfirmation) pendingPhoneCount++
+
+            val custCurr = c.currency.ifBlank { st.defaultCurrency }
+            if (custCurr != targetCurrency) continue
+
+            currencyCustomerCount++
             when (NormalizationUtils.directionOf(c.balance)) {
                 BalanceDirection.DEBIT_ON_CUSTOMER -> {
                     oweSum += c.balance
@@ -318,9 +391,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 BalanceDirection.SETTLED -> settledCount++
             }
-            if (c.normalizedPhone.isEmpty()) noPhone++
-            if (c.hasDualSides) dualSideCount++
-            if (c.pendingPhoneConfirmation) pendingPhoneCount++
             if (c.arrearsAmount > 0.004) arrearsTotal += c.arrearsAmount
             if (isCustomerOverdueAlert(c, st.overdueAlertThreshold)) {
                 overdueCount++
@@ -338,6 +408,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .take(8)
 
         CustomersStats(
+            currency = targetCurrency,
+            currencyCustomerCount = currencyCustomerCount,
             totalCount = activeTotal,
             totalReceivable = oweSum,
             totalPayable = owedToSum,
@@ -401,6 +473,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _floatingToast = MutableStateFlow<UiToastBanner?>(null)
     val floatingToast: StateFlow<UiToastBanner?> = _floatingToast.asStateFlow()
     private var toastDismissJob: Job? = null
+
+    private val _updateState = MutableStateFlow(AppUpdateUiState())
+    val updateState: StateFlow<AppUpdateUiState> = _updateState.asStateFlow()
+    private var updateDownloadJob: Job? = null
+    @Volatile
+    private var cancelUpdateDownloadFlag = false
+    private var didAutoCheckUpdateOnLaunch = false
 
     init {
         viewModelScope.launch {
@@ -501,13 +580,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun adjustBalance(customerId: Long, amountStr: String, mode: FinancialAdjustmentMode, note: String) {
-        val raw = NormalizationUtils.parseLocalizedNumber(amountStr) ?: return
-        if (raw <= 0.0) return
+    fun adjustBalance(customerId: Long, amountStr: String, mode: FinancialAdjustmentMode, note: String): Boolean {
+        val raw = NormalizationUtils.parseLocalizedNumber(amountStr)
+        if (raw == null || raw <= 0.0) {
+            showToastMessage("أدخل مبلغاً صحيحاً أكبر من صفر", isError = true)
+            return false
+        }
         viewModelScope.launch {
             repo.adjustCustomerBalance(customerId, raw, mode, note)
-            showToastMessage("تم تسجيل الحركة المالية وتحديث الرصيد")
+            showToastMessage("تم تسجيل الحركة")
         }
+        return true
     }
 
     fun settleDualSidesOffset(customerId: Long) {
@@ -573,6 +656,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     onBlockedNeedsArchive(res.message)
                 }
             }
+        }
+    }
+
+    fun deleteCustomersBatch(customerIds: Set<Long>) {
+        if (customerIds.isEmpty()) return
+        viewModelScope.launch {
+            val outcome = repo.deleteCustomersBatch(customerIds)
+            _selectedRecipientIds.update { it - customerIds }
+            if (_selectedCustomerIdForDetail.value in customerIds && outcome.deletedCount > 0) {
+                _selectedCustomerIdForDetail.value = null
+            }
+            when {
+                outcome.deletedCount > 0 && outcome.blockedCount > 0 ->
+                    showToastMessage("حُذف ${outcome.deletedCount} • احتُفظ بـ ${outcome.blockedCount} بأرصدة نشطة (أرشفهم أولاً)")
+                outcome.deletedCount > 0 ->
+                    showToastMessage("تم حذف ${outcome.deletedCount} عميل")
+                outcome.blockedCount > 0 ->
+                    showToastMessage("لا يمكن حذف عملاء بأرصدة نشطة — انقلهم للأرشيف أولاً", isError = true)
+            }
+        }
+    }
+
+    fun archiveCustomersBatch(customerIds: Set<Long>) {
+        if (customerIds.isEmpty()) return
+        viewModelScope.launch {
+            repo.archiveCustomersBatch(customerIds)
+            _selectedRecipientIds.update { it - customerIds }
+            if (_selectedCustomerIdForDetail.value in customerIds) {
+                _selectedCustomerIdForDetail.value = null
+            }
+            showToastMessage("تم نقل ${customerIds.size} عميل إلى الأرشيف")
         }
     }
 
@@ -818,6 +932,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _importState.value = ImportUiState()
     }
 
+    fun setImportOverrideCurrency(currency: String) {
+        _importState.update { it.copy(overrideCurrency = currency) }
+    }
+
     fun executeImport(onDone: () -> Unit) {
         val current = _importState.value
         if (current.previewItems.isEmpty() || current.isImporting) return
@@ -825,6 +943,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             showToastMessage("هذا الملف سبق استيراده — فعّل خيار الموافقة للمتابعة", isError = true)
             return
         }
+        val batchCurrency = current.overrideCurrency?.takeIf { it.isNotBlank() }
+            ?: current.detectedCurrency?.takeIf { it.isNotBlank() }
+            ?: settings.value.defaultCurrency
         viewModelScope.launch {
             _importState.update { it.copy(isImporting = true) }
             val result = runCatching {
@@ -834,23 +955,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     fillMissingPhones = current.fillMissingPhones,
                     fileName = current.sourceFileName,
                     sourceLabel = current.sourceLabel,
-                    currency = current.detectedCurrency ?: settings.value.defaultCurrency,
+                    currency = batchCurrency,
+                    defaultCurrency = settings.value.defaultCurrency,
                     fileHashSha256 = current.fileHashSha256,
                 )
             }
             result.onSuccess { summary ->
-                current.detectedCurrency?.let { curr ->
-                    if (curr.isNotBlank()) settingsRepo.updateDefaultCurrency(curr)
-                }
                 _importState.value = ImportUiState()
-                val phoneNote = if (summary.phonesAdded > 0) "، ${summary.phonesAdded} هاتف مضاف" else ""
+                val phoneNote = if (summary.phonesAdded > 0) " • ${summary.phonesAdded} هاتف" else ""
                 showToastMessage(
-                    "تم الاستيراد بأمان: ${summary.inserted} جديد، ${summary.updated} محدث$phoneNote",
+                    "تم الاستيراد: ${summary.inserted} جديد، ${summary.updated} محدث$phoneNote",
                 )
                 onDone()
             }.onFailure { err ->
                 _importState.update { it.copy(isImporting = false) }
-                showToastMessage("فشل الاستيراد وتم التراجع تلقائياً: ${err.localizedMessage ?: "خطأ"}", isError = true)
+                showToastMessage("فشل الاستيراد: ${err.localizedMessage ?: "خطأ"}", isError = true)
             }
         }
     }
@@ -1089,10 +1208,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _selectedRecipientIds.value = emptySet()
     }
 
+    fun deselectRecipients(ids: Set<Long>) {
+        if (ids.isEmpty()) return
+        _selectedRecipientIds.update { it - ids }
+    }
+
     fun getSelectedRecipientsInOrder(): List<CustomerEntity> {
         val selected = _selectedRecipientIds.value
-        return allCustomers.value.filter {
-            !it.isArchived && it.id in selected && it.normalizedPhone.isNotEmpty() && !it.excludedFromBroadcast
+        val activeFilter = _broadcastFilter.value
+        val query = _broadcastSearch.value
+
+        return allCustomers.value.filter { c ->
+            if (c.isArchived || c.id !in selected || c.normalizedPhone.isEmpty() || c.excludedFromBroadcast) {
+                return@filter false
+            }
+            val matchesFilter = when (activeFilter) {
+                BroadcastFilter.ELIGIBLE -> true
+                BroadcastFilter.OWE_ONLY -> NormalizationUtils.directionOf(c.balance) == BalanceDirection.DEBIT_ON_CUSTOMER
+                BroadcastFilter.OWED_TO_ONLY -> NormalizationUtils.directionOf(c.balance) == BalanceDirection.CREDIT_TO_CUSTOMER
+                BroadcastFilter.PENDING_PHONE -> c.pendingPhoneConfirmation
+                BroadcastFilter.EXCLUDED -> false
+            }
+            if (!matchesFilter) return@filter false
+            NormalizationUtils.matchesCustomerSearch(c.name, c.phone, c.normalizedPhone, query)
         }
     }
 
@@ -1128,60 +1266,140 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         return activeTemplate()?.body
-            ?: "مرحباً [اسم العميل]، معكم [اسم الشركة].\n[عليكم أو لكم] مبلغ [المبلغ] [العملة]."
+            ?: "مرحباً [اسم العميل]، معكم [اسم النشاط].\n[عليكم أو لكم] مبلغ [المبلغ] [العملة]."
     }
 
     fun previewMessageFor(customer: CustomerEntity?, sampleDirection: BalanceDirection = BalanceDirection.DEBIT_ON_CUSTOMER): String {
-        val sample = customer ?: CustomerEntity(
-            name = "أحمد الهملي",
-            normalizedName = "احمد الهملي",
-            phone = "+967770000000",
-            normalizedPhone = "967770000000",
-            arrearsAmount = if (sampleDirection == BalanceDirection.DEBIT_ON_CUSTOMER) 15000.0 else 0.0,
-            currentDebtAmount = if (sampleDirection == BalanceDirection.DEBIT_ON_CUSTOMER) 10000.0 else 0.0,
-            balance = if (sampleDirection == BalanceDirection.CREDIT_TO_CUSTOMER) -25000.0 else 25000.0,
-            debitBalance = if (sampleDirection == BalanceDirection.DEBIT_ON_CUSTOMER) 25000.0 else 0.0,
-            creditBalance = if (sampleDirection == BalanceDirection.CREDIT_TO_CUSTOMER) 25000.0 else 0.0,
+        val realMatch = if (customer == null) {
+            allCustomers.value.firstOrNull {
+                !it.isArchived && NormalizationUtils.directionOf(it.balance) == sampleDirection
+            } ?: allCustomers.value.firstOrNull { !it.isArchived }
+        } else {
+            customer
+        }
+        val sample = realMatch ?: CustomerEntity(
+            name = "اسم العميل",
+            normalizedName = "اسم العميل",
+            phone = "رقم الهاتف",
+            normalizedPhone = "",
+            arrearsAmount = 0.0,
+            currentDebtAmount = 0.0,
+            balance = if (sampleDirection == BalanceDirection.CREDIT_TO_CUSTOMER) -1000.0 else 1000.0,
+            debitBalance = if (sampleDirection == BalanceDirection.DEBIT_ON_CUSTOMER) 1000.0 else 0.0,
+            creditBalance = if (sampleDirection == BalanceDirection.CREDIT_TO_CUSTOMER) 1000.0 else 0.0,
             currency = settings.value.defaultCurrency,
         )
         val tpl = resolveTemplateBodyForCustomer(sample)
         return TemplateEngine.render(tpl, sample, settings.value.companyName)
     }
 
-    fun openSingleWhatsAppChat(customer: CustomerEntity) {
+    private val _selectedMessagingMode = MutableStateFlow<AutomationMode?>(null)
+    val selectedMessagingMode: StateFlow<AutomationMode?> = _selectedMessagingMode.asStateFlow()
+
+    fun setSelectedMessagingMode(mode: AutomationMode?) {
+        _selectedMessagingMode.value = mode
+    }
+
+    fun resolveEffectiveMode(hasAccessibility: Boolean): AutomationMode {
+        val manual = _selectedMessagingMode.value
+        if (manual != null) return manual
+        return when {
+            settings.value.whatsAppAppMode == WhatsAppAppMode.SMS_DIRECT -> AutomationMode.SMS_DIRECT
+            hasAccessibility -> AutomationMode.FULL_AUTO
+            else -> AutomationMode.FLOATING_ASSIST
+        }
+    }
+
+    fun openSingleWhatsAppChat(customer: CustomerEntity, modeOverride: AutomationMode? = null) {
+        val effectiveMode = modeOverride ?: _selectedMessagingMode.value
         val digits = NormalizationUtils.normalizePhone(
             customer.normalizedPhone.ifEmpty { customer.phone },
             settings.value.defaultCountryCode,
         )
         if (digits.isEmpty()) {
-            showToastMessage("لا يوجد رقم هاتف مسجل لهذا العميل", isError = true)
-            return
-        }
-        val waPackage = PermissionHelper.resolveWhatsAppPackage(app, settings.value.whatsAppAppMode)
-        if (waPackage == null) {
-            showToastMessage("تطبيق واتساب غير مثبت على الجهاز", isError = true)
+            showToastMessage("لا يوجد رقم هاتف مسجل", isError = true)
             return
         }
         val body = resolveTemplateBodyForCustomer(customer)
         val message = TemplateEngine.render(body, customer, settings.value.companyName)
-        launchWhatsAppIntent(waPackage, digits, message)
-    }
-
-    fun sendTestWhatsAppMessage(rawPhoneOverride: String?, direction: BalanceDirection) {
-        val raw = (rawPhoneOverride ?: settings.value.testWhatsAppPhone).trim()
-        val digits = NormalizationUtils.normalizePhone(raw, settings.value.defaultCountryCode)
-        if (digits.isEmpty()) {
-            showToastMessage("أدخل رقم هاتف صالحاً للإرسال الاختباري", isError = true)
+        val useSms = effectiveMode == AutomationMode.SMS_DIRECT ||
+            (effectiveMode == null && settings.value.whatsAppAppMode == WhatsAppAppMode.SMS_DIRECT)
+        if (useSms) {
+            if (!PermissionHelper.hasSendSmsPermission(app)) {
+                showToastMessage("فعّل إذن إرسال SMS أولاً", isError = true)
+                return
+            }
+            viewModelScope.launch {
+                val res = DirectSmsSender.sendDirectSms(
+                    context = app,
+                    phone = "+$digits",
+                    message = message,
+                    preferredSubscriptionId = settings.value.preferredSmsSubscriptionId,
+                )
+                repo.recordSendAttempt(
+                    customerId = customer.id,
+                    customerName = customer.name,
+                    phone = customer.phone,
+                    renderedMessage = message,
+                    status = if (res.success) "SMS_SENT" else "FAILED",
+                    errorReason = if (res.success) "SMS مباشر" else res.errorMessage,
+                )
+                if (res.success) {
+                    showToastMessage("تم إرسال SMS إلى ${customer.name}")
+                } else {
+                    showToastMessage(res.errorMessage ?: "تعذر إرسال SMS", isError = true)
+                }
+            }
             return
         }
         val waPackage = PermissionHelper.resolveWhatsAppPackage(app, settings.value.whatsAppAppMode)
         if (waPackage == null) {
-            showToastMessage("تطبيق واتساب غير مثبت على الجهاز", isError = true)
+            showToastMessage("واتساب غير مثبت", isError = true)
+            return
+        }
+        launchWhatsAppIntent(waPackage, digits, message)
+    }
+
+    fun sendTestWhatsAppMessage(
+        rawPhoneOverride: String?,
+        direction: BalanceDirection,
+        modeOverride: AutomationMode? = null,
+    ) {
+        val st = settings.value
+        val raw = (rawPhoneOverride ?: st.testWhatsAppPhone).trim()
+        val digits = NormalizationUtils.normalizePhone(raw, st.defaultCountryCode)
+        if (digits.isEmpty()) {
+            showToastMessage("أدخل رقم هاتف صالحاً", isError = true)
             return
         }
         val rendered = previewMessageFor(null, direction)
+        val effectiveMode = modeOverride ?: _selectedMessagingMode.value
+        val useSms = effectiveMode == AutomationMode.SMS_DIRECT ||
+            (effectiveMode == null && st.whatsAppAppMode == WhatsAppAppMode.SMS_DIRECT)
+        if (useSms) {
+            viewModelScope.launch {
+                val res = DirectSmsSender.sendDirectSms(
+                    context = app,
+                    phone = "+$digits",
+                    message = rendered,
+                    preferredSubscriptionId = st.preferredSmsSubscriptionId,
+                )
+                if (res.success) {
+                    showToastMessage("تم إرسال SMS تجريبية إلى +$digits")
+                } else {
+                    showToastMessage(res.errorMessage ?: "تعذر إرسال SMS التجريبي", isError = true)
+                }
+            }
+            return
+        }
+
+        val waPackage = PermissionHelper.resolveWhatsAppPackage(app, st.whatsAppAppMode)
+        if (waPackage == null) {
+            showToastMessage("واتساب غير مثبت", isError = true)
+            return
+        }
         launchWhatsAppIntent(waPackage, digits, rendered)
-        showToastMessage("تم فتح واتساب للرسالة التجريبية إلى +$digits")
+        showToastMessage("تم فتح واتساب للتجربة")
     }
 
     private fun launchWhatsAppIntent(waPackage: String, digits: String, message: String) {
@@ -1198,7 +1416,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun startWhatsAppCampaign(mode: AutomationMode): Boolean {
         val recipients = getSelectedRecipientsInOrder()
         if (recipients.isEmpty()) {
-            showToastMessage("يرجى تحديد عميل واحد على الأقل لديه رقم هاتف", isError = true)
+            showToastMessage("يرجى تحديد عميل واحد على الأقل ضمن الفلترة الحالية", isError = true)
             return false
         }
         val unconfirmed = recipients.count { it.pendingPhoneConfirmation }
@@ -1206,7 +1424,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             showToastMessage("يوجد $unconfirmed عميل بأرقام متغيرة لم تُؤكد بعد — يمكن تأكيدها من القائمة", isError = false)
         }
         val defaultBody = activeTemplate()?.body
-            ?: "مرحباً [اسم العميل]، معكم [اسم الشركة].\n[عليكم أو لكم] مبلغ [المبلغ] [العملة]."
+            ?: "مرحباً [اسم العميل]، معكم [اسم النشاط].\n[عليكم أو لكم] مبلغ [المبلغ] [العملة]."
         val debitBody = activeDebitTemplate()?.body
         val creditBody = activeCreditTemplate()?.body
         val started = WhatsAppAutomationManager.startCampaign(
@@ -1219,9 +1437,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             mode = mode,
         )
         if (!started) {
-            showToastMessage("تأكد من تثبيت واتساب ووجود أرقام صالحة", isError = true)
+            val msg = if (mode == AutomationMode.SMS_DIRECT) {
+                "تأكد من منح إذن إرسال SMS ووجود أرقام صالحة"
+            } else {
+                "تأكد من تثبيت واتساب ووجود أرقام صالحة"
+            }
+            showToastMessage(msg, isError = true)
         }
         return started
+    }
+
+    fun retryFailedCampaign(): Boolean {
+        val ok = WhatsAppAutomationManager.retryFailedFromLastCampaign(app, settings.value)
+        if (!ok) {
+            showToastMessage("تعذر إعادة إرسال السجلات الفاشلة", isError = true)
+        }
+        return ok
     }
 
     // ---- Templates ----
@@ -1233,12 +1464,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectDebitTemplate(id: Long) {
         settingsRepo.updateSelectedDebitTemplateId(id)
-        showToastMessage("تم تعيين قالب عليهم")
+        showToastMessage("تم تعيين قالب العملاء المدينين (عليهم)")
     }
 
     fun selectCreditTemplate(id: Long) {
         settingsRepo.updateSelectedCreditTemplateId(id)
-        showToastMessage("تم تعيين قالب لهم")
+        showToastMessage("تم تعيين قالب العملاء الدائنين (لهم)")
     }
 
     fun updateSeparateTemplatesByDirection(enabled: Boolean) {
@@ -1284,7 +1515,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun updateCompanyName(name: String) {
         settingsRepo.updateCompanyName(name)
         if (name.trim().isNotEmpty()) {
-            showToastMessage("تم حفظ اسم الشركة")
+            showToastMessage("تم حفظ اسم النشاط")
         }
     }
 
@@ -1293,12 +1524,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun updateDefaultCurrency(curr: String) = settingsRepo.updateDefaultCurrency(curr)
     fun updateDefaultCountryCode(code: String) = settingsRepo.updateDefaultCountryCode(code)
     fun updateWhatsAppMode(mode: WhatsAppAppMode) = settingsRepo.updateWhatsAppMode(mode)
+    fun updatePreferredSmsSubscriptionId(subId: Int) = settingsRepo.updatePreferredSmsSubscriptionId(subId)
     fun updateDelaySeconds(sec: Int) = settingsRepo.updateDelaySeconds(sec)
     fun updateTimeoutSeconds(sec: Int) = settingsRepo.updateTimeoutSeconds(sec)
     fun updateThemeMode(mode: AppThemeMode) = settingsRepo.updateThemeMode(mode)
     fun updateTestWhatsAppPhone(phone: String) {
         settingsRepo.updateTestWhatsAppPhone(phone)
         showToastMessage("تم حفظ رقم الإرسال الاختباري")
+    }
+
+    fun updateSmsFallbackWhenNotOnWhatsApp(enabled: Boolean) {
+        settingsRepo.updateSmsFallbackWhenNotOnWhatsApp(enabled)
+        showToastMessage(
+            if (enabled) "تم تفعيل الإرسال التلقائي عبر SMS عند عدم وجود واتساب" else "تم إيقاف الإرسال البديل عبر SMS",
+        )
     }
 
     fun updateBackupReminderDays(days: Int) {
@@ -1308,15 +1547,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    fun updateOverdueAlertThreshold(amountStr: String) {
-        val parsed = NormalizationUtils.parseLocalizedNumber(amountStr)
+    fun updateOverdueAlertThreshold(amountStr: String): Boolean {
+        val trimmed = amountStr.trim()
+        if (trimmed.isEmpty()) {
+            settingsRepo.updateOverdueAlertThreshold(0.0)
+            showToastMessage("سيعتمد التنبيه على المتأخرات فقط")
+            return true
+        }
+        val parsed = NormalizationUtils.parseLocalizedNumber(trimmed)
         if (parsed != null && parsed >= 0.0) {
             settingsRepo.updateOverdueAlertThreshold(parsed)
-            showToastMessage("تم تحديث حد تنبيه الديون")
-        } else if (amountStr.trim().isEmpty()) {
-            settingsRepo.updateOverdueAlertThreshold(0.0)
-            showToastMessage("سيعتمد التنبيه على المتأخرات المالية فقط")
+            showToastMessage("تم تحديث حد التنبيه")
+            return true
         }
+        showToastMessage("أدخل رقماً صحيحاً لحد التنبيه", isError = true)
+        return false
     }
 
     fun exportAllCustomersCsv() {
@@ -1375,6 +1620,236 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun dismissToast() {
         toastDismissJob?.cancel()
         _floatingToast.value = null
+    }
+
+    // ---- Self-Hosted In-App Updates (GitHub Releases / update.json) ----
+
+    fun checkForAppUpdates(manual: Boolean) {
+        val currentPhase = _updateState.value.phase
+        if (currentPhase == AppUpdatePhase.CHECKING || currentPhase == AppUpdatePhase.DOWNLOADING) {
+            return
+        }
+        if (!manual) {
+            if (didAutoCheckUpdateOnLaunch) return
+            didAutoCheckUpdateOnLaunch = true
+            // Avoid hitting GitHub API redundantly on frequent quick relaunches (6h cooldown)
+            val elapsedMs = System.currentTimeMillis() - settings.value.lastUpdateCheckAt
+            if (elapsedMs in 0L until (6L * 60L * 60L * 1000L)) return
+        }
+
+        if (!PermissionHelper.hasInternetConnection(app)) {
+            if (manual) {
+                val msg = "لا يوجد اتصال بالإنترنت للبحث عن تحديثات"
+                _updateState.update {
+                    it.copy(phase = AppUpdatePhase.ERROR, errorMessage = msg)
+                }
+                showToastMessage(msg, isError = true)
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            _updateState.update {
+                it.copy(phase = AppUpdatePhase.CHECKING, errorMessage = null)
+            }
+            val res = AppUpdater.checkForUpdates()
+            settingsRepo.recordUpdateChecked(System.currentTimeMillis())
+
+            when (res) {
+                is UpdateCheckResult.UpdateAvailable -> {
+                    val info = res.info
+                    val alreadyDownloaded = _updateState.value.downloadedApkPath.let { p ->
+                        p.isNotEmpty() && File(p).exists() && _updateState.value.info?.versionName == info.versionName
+                    }
+                    val isIgnoredAuto = !manual &&
+                        !info.mandatory &&
+                        info.versionName.equals(settings.value.ignoredUpdateVersion, ignoreCase = true)
+
+                    _updateState.update {
+                        it.copy(
+                            phase = if (alreadyDownloaded) AppUpdatePhase.READY_TO_INSTALL else AppUpdatePhase.AVAILABLE,
+                            info = info,
+                            showDialog = !isIgnoredAuto,
+                            errorMessage = null,
+                        )
+                    }
+                }
+                is UpdateCheckResult.UpToDate -> {
+                    _updateState.update {
+                        it.copy(
+                            phase = AppUpdatePhase.UP_TO_DATE,
+                            info = null,
+                            showDialog = false,
+                            errorMessage = null,
+                        )
+                    }
+                    if (manual) {
+                        showToastMessage("أنت تستخدم أحدث إصدار (${BuildConfig.VERSION_NAME})")
+                    }
+                }
+                is UpdateCheckResult.Error -> {
+                    _updateState.update {
+                        it.copy(
+                            phase = if (manual) AppUpdatePhase.ERROR else AppUpdatePhase.IDLE,
+                            errorMessage = if (manual) res.message else null,
+                        )
+                    }
+                    if (manual) {
+                        showToastMessage(res.message, isError = true)
+                    }
+                }
+            }
+        }
+    }
+
+    fun openAvailableUpdateDialog() {
+        if (_updateState.value.info != null) {
+            _updateState.update { it.copy(showDialog = true) }
+        } else {
+            checkForAppUpdates(manual = true)
+        }
+    }
+
+    fun startUpdateDownload() {
+        val info = _updateState.value.info ?: return
+        if (!PermissionHelper.hasInternetConnection(app)) {
+            val msg = "لا يوجد اتصال بالإنترنت لتنزيل التحديث"
+            _updateState.update { it.copy(phase = AppUpdatePhase.ERROR, errorMessage = msg, showDialog = true) }
+            showToastMessage(msg, isError = true)
+            return
+        }
+
+        cancelUpdateDownloadFlag = false
+        updateDownloadJob?.cancel()
+        updateDownloadJob = viewModelScope.launch {
+            _updateState.update {
+                it.copy(
+                    phase = AppUpdatePhase.DOWNLOADING,
+                    showDialog = true,
+                    downloadPercent = 0,
+                    downloadedBytes = 0L,
+                    totalBytes = info.sizeBytes,
+                    needsUnknownSourcesPermission = false,
+                    errorMessage = null,
+                )
+            }
+            val result = AppUpdater.downloadAndVerifyApk(
+                context = app,
+                info = info,
+                onProgress = { downloaded, total, pct ->
+                    _updateState.update {
+                        it.copy(
+                            downloadedBytes = downloaded,
+                            totalBytes = if (total > 0L) total else it.totalBytes,
+                            downloadPercent = pct.coerceAtLeast(0),
+                        )
+                    }
+                },
+                isCancelled = { cancelUpdateDownloadFlag },
+            )
+            result.onSuccess { (file, verification) ->
+                val canInstall = PermissionHelper.canRequestPackageInstalls(app)
+                _updateState.update {
+                    it.copy(
+                        phase = AppUpdatePhase.READY_TO_INSTALL,
+                        downloadedApkPath = file.absolutePath,
+                        signatureMatchesCurrent = verification.signatureMatchesCurrent,
+                        needsUnknownSourcesPermission = !canInstall,
+                        errorMessage = null,
+                    )
+                }
+                if (canInstall) {
+                    installDownloadedUpdate()
+                }
+            }.onFailure { err ->
+                if (cancelUpdateDownloadFlag || err is java.util.concurrent.CancellationException) {
+                    _updateState.update {
+                        it.copy(
+                            phase = AppUpdatePhase.AVAILABLE,
+                            downloadPercent = 0,
+                            downloadedBytes = 0L,
+                        )
+                    }
+                    return@onFailure
+                }
+                val msg = err.localizedMessage ?: "تعذر تنزيل التحديث"
+                _updateState.update {
+                    it.copy(
+                        phase = AppUpdatePhase.ERROR,
+                        errorMessage = msg,
+                        showDialog = true,
+                    )
+                }
+                showToastMessage(msg, isError = true)
+            }
+        }
+    }
+
+    fun cancelUpdateDownload() {
+        cancelUpdateDownloadFlag = true
+        updateDownloadJob?.cancel()
+        _updateState.update {
+            it.copy(
+                phase = if (it.info != null) AppUpdatePhase.AVAILABLE else AppUpdatePhase.IDLE,
+                downloadPercent = 0,
+                downloadedBytes = 0L,
+            )
+        }
+    }
+
+    fun installDownloadedUpdate() {
+        val path = _updateState.value.downloadedApkPath
+        val file = if (path.isNotEmpty()) File(path) else null
+        if (file == null || !file.exists()) {
+            _updateState.update {
+                it.copy(
+                    phase = if (it.info != null) AppUpdatePhase.AVAILABLE else AppUpdatePhase.IDLE,
+                    downloadedApkPath = "",
+                )
+            }
+            if (_updateState.value.info != null) {
+                startUpdateDownload()
+            }
+            return
+        }
+        if (!PermissionHelper.canRequestPackageInstalls(app)) {
+            _updateState.update {
+                it.copy(needsUnknownSourcesPermission = true, showDialog = true)
+            }
+            return
+        }
+        _updateState.update { it.copy(needsUnknownSourcesPermission = false) }
+        val launched = AppUpdater.launchApkInstaller(app, file)
+        if (!launched) {
+            showToastMessage("تعذر فتح مثبّت الحزم على هذا الجهاز", isError = true)
+        }
+    }
+
+    fun openUnknownSourcesPermission() {
+        PermissionHelper.openUnknownAppSourcesSettings(app)
+    }
+
+    fun recheckInstallPermissionAndLaunch() {
+        val st = _updateState.value
+        if (st.phase == AppUpdatePhase.READY_TO_INSTALL &&
+            st.needsUnknownSourcesPermission &&
+            PermissionHelper.canRequestPackageInstalls(app)
+        ) {
+            installDownloadedUpdate()
+        }
+    }
+
+    fun ignoreCurrentUpdate() {
+        val ver = _updateState.value.info?.versionName.orEmpty()
+        if (ver.isNotEmpty()) {
+            settingsRepo.updateIgnoredUpdateVersion(ver)
+            showToastMessage("تم تجاهل التحديث v$ver — يمكنك العودة له من الإعدادات")
+        }
+        _updateState.update { it.copy(showDialog = false) }
+    }
+
+    fun dismissUpdateDialog() {
+        _updateState.update { it.copy(showDialog = false) }
     }
 
     private fun resolveFileName(uri: Uri): String? {

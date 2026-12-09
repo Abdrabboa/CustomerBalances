@@ -74,6 +74,21 @@ object PdfCustomerParser {
             if (rawBytes.size >= 2 && rawBytes[0] == 0xFE.toByte() && rawBytes[1] == 0xFF.toByte()) {
                 return String(rawBytes, 2, rawBytes.size - 2, StandardCharsets.UTF_16BE)
             }
+            if (codeByteLength == 2 && toUnicode.isNotEmpty() && rawBytes.size >= 2 && rawBytes.size % 2 == 0) {
+                val sb = StringBuilder(rawBytes.size / 2)
+                var matched = 0
+                var i = 0
+                while (i + 1 < rawBytes.size) {
+                    val code = ((rawBytes[i].toInt() and 0xFF) shl 8) or (rawBytes[i + 1].toInt() and 0xFF)
+                    val mapped = toUnicode[code]
+                    if (mapped != null) {
+                        sb.append(mapped)
+                        matched++
+                    }
+                    i += 2
+                }
+                if (matched > 0) return sb.toString()
+            }
             val sb = StringBuilder(rawBytes.size)
             for (b in rawBytes) {
                 val code = b.toInt() and 0xFF
@@ -261,7 +276,7 @@ object PdfCustomerParser {
                 }
 
                 // Skip top/bottom report chrome & pagination lines (preserving multi-page inherited table state)
-                if (isChromeOrPaginationLine(combinedVisual)) {
+                if (isChromeOrPaginationLine(combinedVisual, clusterBidiTexts)) {
                     skippedMeta++
                     continue
                 }
@@ -336,13 +351,22 @@ object PdfCustomerParser {
         )
     }
 
-    private fun isChromeOrPaginationLine(combinedVisual: String): Boolean {
+    private fun isChromeOrPaginationLine(
+        combinedVisual: String,
+        clusters: List<String> = emptyList(),
+    ): Boolean {
         val norm = NormalizationUtils.normalizeName(combinedVisual).replace("ة", "ه")
         if (norm.contains("ارصده العملاء") ||
             norm.contains("من تاريخ") ||
             norm.contains("الي تاريخ") ||
             norm.startsWith("الحساب") ||
             norm.endsWith("الحساب :") ||
+            norm.contains("الرصيد الاجمالي") ||
+            norm.contains("اجمالي المبالغ") ||
+            norm.startsWith("عليكم :") ||
+            norm.startsWith("عليكم:") ||
+            norm.startsWith("لكم :") ||
+            norm.startsWith("لكم:") ||
             norm.contains("القائم بالطباعه")
         ) {
             return true
@@ -352,6 +376,13 @@ object PdfCustomerParser {
             Regex("^page\\s*\\d+(?:\\s*(?:of|/)\\s*\\d+)?$").matches(lower) ||
             Regex("^\\d+\\s*/\\s*\\d+$").matches(lower)
         ) {
+            return true
+        }
+        val trimmedClusters = clusters.map { it.trim() }.filter { it.isNotEmpty() }
+        val hasPageSlashCluster = trimmedClusters.any { Regex("^\\d{1,4}\\s*/\\s*\\d{0,4}$").matches(it) }
+        val hasDateOrFooterLabel = norm.contains("تطبيق") ||
+            trimmedClusters.any { Regex("^\\d{1,4}[-/]\\d{1,2}[-/]\\d{1,4}$").matches(it) }
+        if (hasPageSlashCluster && hasDateOrFooterLabel) {
             return true
         }
         return false
@@ -517,27 +548,33 @@ object PdfCustomerParser {
                 }
                 PdfColRole.ARREARS -> {
                     val txt = reconstructCellText(colChunks, forceNumericOrder = true)
-                    arrears = NormalizationUtils.parseLocalizedNumber(txt) ?: 0.0
+                    if (!txt.contains('/')) {
+                        arrears = NormalizationUtils.parseLocalizedNumber(txt) ?: 0.0
+                    }
                 }
                 PdfColRole.DEBT -> {
                     val txt = reconstructCellText(colChunks, forceNumericOrder = true)
-                    debt = NormalizationUtils.parseLocalizedNumber(txt) ?: 0.0
+                    if (!txt.contains('/')) {
+                        debt = NormalizationUtils.parseLocalizedNumber(txt) ?: 0.0
+                    }
                 }
                 PdfColRole.DEBIT_AMOUNT -> {
                     val txt = reconstructCellText(colChunks, forceNumericOrder = true)
-                    val parsed = NormalizationUtils.parseLocalizedNumber(txt)
+                    val parsed = if (txt.contains('/')) null else NormalizationUtils.parseLocalizedNumber(txt)
                     if (parsed != null) debitAmt = parsed
                     else if (txt.isNotBlank()) balanceDirectionType = txt
                 }
                 PdfColRole.CREDIT_AMOUNT -> {
                     val txt = reconstructCellText(colChunks, forceNumericOrder = true)
-                    val parsed = NormalizationUtils.parseLocalizedNumber(txt)
+                    val parsed = if (txt.contains('/')) null else NormalizationUtils.parseLocalizedNumber(txt)
                     if (parsed != null) creditAmt = parsed
                     else if (txt.isNotBlank()) balanceDirectionType = txt
                 }
                 PdfColRole.BALANCE -> {
                     val txt = reconstructCellText(colChunks, forceNumericOrder = true)
-                    explicitBalance = NormalizationUtils.parseLocalizedNumber(txt)
+                    if (!txt.contains('/')) {
+                        explicitBalance = NormalizationUtils.parseLocalizedNumber(txt)
+                    }
                 }
                 PdfColRole.TYPE -> {
                     balanceDirectionType = reconstructCellText(colChunks, forceNumericOrder = false)
@@ -569,8 +606,12 @@ object PdfCustomerParser {
             normHeaderCheck == "الرصيد الحالي" || normHeaderCheck == "الرصيد" ||
             normHeaderCheck == "الاجمالي" || normHeaderCheck == "المجموع" ||
             normHeaderCheck == "الاجمالي العام" || normHeaderCheck == "الاجمالي الكلي" ||
+            normHeaderCheck == "الرصيد الاجمالي" || normHeaderCheck.startsWith("الرصيد الاجمالي") ||
+            normHeaderCheck.startsWith("اجمالي المبالغ") ||
             normHeaderCheck == "total" || normHeaderCheck == "grand total" ||
             normHeaderCheck.startsWith("اجمالي ال") ||
+            normHeaderCheck.startsWith("عليكم :") || normHeaderCheck.startsWith("عليكم:") ||
+            normHeaderCheck.startsWith("لكم :") || normHeaderCheck.startsWith("لكم:") ||
             name.startsWith("القائم بالطباعة")
         ) {
             return null
@@ -597,9 +638,16 @@ object PdfCustomerParser {
             }
         }
 
+        val netFromSides = if (debitAmt != null || creditAmt != null) {
+            abs(debitAmt ?: 0.0) - abs(creditAmt ?: 0.0)
+        } else null
+
         var balance = when {
+            explicitBalance != null && netFromSides != null && balanceDirectionType.isBlank() &&
+                explicitBalance > 0.004 && netFromSides < -0.004 &&
+                abs(explicitBalance - abs(netFromSides)) < 0.01 -> netFromSides
             explicitBalance != null -> explicitBalance
-            debitAmt != null || creditAmt != null -> (debitAmt ?: 0.0) - (creditAmt ?: 0.0)
+            netFromSides != null -> netFromSides
             else -> arrears + debt
         }
         if (balanceDirectionType.contains("له") || balanceDirectionType.contains("دائن") ||
@@ -731,10 +779,17 @@ object PdfCustomerParser {
                 roles[bestNameCol] = PdfColRole.NAME
                 // Filter out sequential serial columns (1, 2, 3...)
                 val amountCols = numericCols.filter { cIdx ->
-                    val nums = cellTextsPerCol[cIdx].orEmpty().mapNotNull { NormalizationUtils.parseLocalizedNumber(it) }
-                    val isSerial = nums.size >= 3 &&
+                    val rawTexts = cellTextsPerCol[cIdx].orEmpty()
+                    val nums = rawTexts.mapNotNull { NormalizationUtils.parseLocalizedNumber(it) }
+                    val intSeq = rawTexts.mapNotNull { t ->
+                        t.trim().takeIf { it.isNotEmpty() && it.all(Char::isDigit) }?.toIntOrNull()
+                    }
+                    val isSerial = (nums.size >= 3 &&
                         nums.zipWithNext().all { (a, b) -> abs((b - a) - 1.0) < 0.001 } &&
-                        nums.all { it in 1.0..1000.0 }
+                        nums.all { it in 1.0..1000.0 }) ||
+                        (intSeq.size >= 3 &&
+                            intSeq.zipWithNext().all { (a, b) -> b - a == 1 } &&
+                            intSeq.all { it in 1..1000 })
                     if (isSerial) {
                         roles[cIdx] = PdfColRole.ID_OR_CODE
                         false
@@ -842,7 +897,8 @@ object PdfCustomerParser {
             val role = when {
                 h == "م" || h == "#" || h == "ت" || h == "no" || h == "no." || h == "sr" ||
                     h == "الرقم" || h == "رقم" || h == "رقم العميل" || h == "كود" || h == "الرمز" ||
-                    (h.contains("حساب") && !h.contains("اسم")) ||
+                    (h.contains("حساب") && !h.contains("اسم") && !h.contains("نوع") &&
+                        !h.contains("حاله") && !h.contains("رصيد") && !h.contains("مبلغ")) ||
                     h.contains("تسلسل") || h.contains("مسلسل") || h.contains("فاتور") -> {
                     PdfColRole.ID_OR_CODE
                 }
@@ -998,9 +1054,13 @@ object PdfCustomerParser {
         // Check whether Arabic fragments inside this cell were positioned visually right-to-left (x descending)
         val nonSpaceSingleOrShort = chunks.filter { it.text.any { ch -> isArabicOrPresentation(ch) } }
         val isVisualRtl = detectVisualRtlOrder(nonSpaceSingleOrShort)
+        val logicalChunks = chunks.map { ch ->
+            val fixed = reverseVisualPresentationString(ch.text)
+            if (fixed === ch.text) ch else ch.copy(text = fixed)
+        }
 
         if (!isVisualRtl) {
-            val asc = chunks.sortedBy { it.x }
+            val asc = logicalChunks.sortedBy { it.x }
             val raw = joinWithSpacing(asc, descending = false).replace("\uFDFC", "ريال")
             return Normalizer.normalize(raw, Normalizer.Form.NFKC)
                 .replace("\u0640", "")
@@ -1010,7 +1070,7 @@ object PdfCustomerParser {
 
         // Visual-RTL reconstruction: sort rightmost X first, mirror isolated brackets,
         // and preserve LTR ordering if multiple single-char ASCII digits/letters form a sequence.
-        val desc = chunks.sortedByDescending { it.x }
+        val desc = logicalChunks.sortedByDescending { it.x }
         val reordered = reorderEmbeddedSingleCharLtrRuns(desc)
         val raw = joinWithSpacing(reordered, descending = true, mirrorBrackets = true)
             .replace("\uFDFC", "ريال")
@@ -1126,6 +1186,45 @@ object PdfCustomerParser {
     private fun isArabicOrPresentation(c: Char): Boolean {
         return c in '\u0600'..'\u06FF' || c in '\u0750'..'\u077F' ||
             c in '\uFB50'..'\uFDFF' || c in '\uFE70'..'\uFEFF'
+    }
+
+    /**
+     * Converts visual-RTL Arabic presentation-form strings emitted inside a single LTR literal
+     * (e.g. iText / iTextSharp reports) to logical reading order while keeping embedded LTR runs intact.
+     */
+    private fun reverseVisualPresentationString(raw: String): String {
+        if (raw.length <= 1 || raw.none { it in '\uFE70'..'\uFEFF' }) return raw
+        val segments = ArrayList<String>(raw.length)
+        var i = 0
+        val n = raw.length
+        while (i < n) {
+            val ch = raw[i]
+            if (isAsciiWordChar(ch)) {
+                var j = i + 1
+                while (j < n) {
+                    val c = raw[j]
+                    val isJoiner = (c == '.' || c == ',' || c == ':' || c == '/' || c == '-' || c == '+') &&
+                        j + 1 < n && isAsciiWordChar(raw[j + 1])
+                    if (isAsciiWordChar(c) || isJoiner) j++ else break
+                }
+                segments.add(raw.substring(i, j))
+                i = j
+            } else {
+                val mirrored = when (ch) {
+                    '(' -> ")"
+                    ')' -> "("
+                    '[' -> "]"
+                    ']' -> "["
+                    '{' -> "}"
+                    '}' -> "{"
+                    else -> ch.toString()
+                }
+                segments.add(mirrored)
+                i++
+            }
+        }
+        segments.reverse()
+        return segments.joinToString("")
     }
 
     private fun isAsciiWordChar(c: Char): Boolean = c in 'A'..'Z' || c in 'a'..'z' || c in '0'..'9'

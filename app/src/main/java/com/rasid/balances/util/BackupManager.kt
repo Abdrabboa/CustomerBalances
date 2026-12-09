@@ -242,6 +242,8 @@ object BackupManager {
             .append("\"selectedCreditTemplateId\":").append(st.selectedCreditTemplateId).append(',')
             .append("\"overdueAlertThreshold\":").append(st.overdueAlertThreshold).append(',')
             .append("\"testWhatsAppPhone\":").append(jsonStr(st.testWhatsAppPhone)).append(',')
+            .append("\"smsFallbackWhenNotOnWhatsApp\":").append(st.smsFallbackWhenNotOnWhatsApp).append(',')
+            .append("\"preferredSmsSubscriptionId\":").append(st.preferredSmsSubscriptionId).append(',')
             .append("\"backupReminderDays\":").append(st.backupReminderDays)
             .append("},")
 
@@ -420,6 +422,8 @@ object BackupManager {
             selectedCreditTemplateId = stMap.long("selectedCreditTemplateId", -1L),
             overdueAlertThreshold = stMap.double("overdueAlertThreshold", 50000.0),
             testWhatsAppPhone = stMap.str("testWhatsAppPhone"),
+            smsFallbackWhenNotOnWhatsApp = stMap.bool("smsFallbackWhenNotOnWhatsApp", false),
+            preferredSmsSubscriptionId = stMap.int("preferredSmsSubscriptionId", -1),
             backupReminderDays = stMap.int("backupReminderDays", 7),
         )
 
@@ -578,7 +582,22 @@ object BackupManager {
     }
 
     private fun gzipDecompress(bytes: ByteArray): ByteArray {
-        return GZIPInputStream(ByteArrayInputStream(bytes)).use { it.readBytes() }
+        val maxDecompressedBytes = 40L * 1024L * 1024L
+        val bos = ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        var total = 0L
+        GZIPInputStream(ByteArrayInputStream(bytes)).use { gis ->
+            while (true) {
+                val r = gis.read(buf)
+                if (r <= 0) break
+                total += r
+                if (total > maxDecompressedBytes) {
+                    throw IllegalArgumentException("حجم النسخة الاحتياطية يتجاوز الحد الآمن")
+                }
+                bos.write(buf, 0, r)
+            }
+        }
+        return bos.toByteArray()
     }
 
     private fun jsonNullableStr(value: String?): String = if (value == null) "null" else jsonStr(value)
@@ -614,6 +633,8 @@ object BackupManager {
     private fun Map<String, Any?>.longOpt(key: String): Long? = (this[key] as? Number)?.toLong()
     private fun Map<String, Any?>.double(key: String, default: Double = 0.0): Double = (this[key] as? Number)?.toDouble() ?: default
     private fun Map<String, Any?>.doubleOpt(key: String): Double? = (this[key] as? Number)?.toDouble()
+
+    fun parseJsonObject(json: String): Map<String, Any?> = MiniJsonParser(json).parseObject()
 
     /**
      * Minimal zero-dependency RFC-8259 JSON parser (runs identically on Android and JVM tests).
@@ -711,6 +732,7 @@ object BackupManager {
                             'r' -> sb.append('\r')
                             't' -> sb.append('\t')
                             'u' -> {
+                                if (pos + 4 > src.length) throw IllegalArgumentException("Invalid unicode escape")
                                 val hex = src.substring(pos, pos + 4)
                                 sb.append(hex.toInt(16).toChar())
                                 pos += 4

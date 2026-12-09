@@ -3,12 +3,14 @@ package com.rasid.balances.ui.components
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -16,25 +18,35 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -44,6 +56,7 @@ import androidx.compose.ui.unit.sp
 import com.rasid.balances.data.local.CustomerEntity
 import com.rasid.balances.data.local.ImportBatchEntity
 import com.rasid.balances.ui.theme.DesignTokens
+import com.rasid.balances.ui.theme.RasidPalette
 import com.rasid.balances.ui.theme.RasidSemanticColors
 import com.rasid.balances.ui.theme.RasidTypography
 import com.rasid.balances.ui.viewmodel.BackupUiState
@@ -51,17 +64,9 @@ import com.rasid.balances.ui.viewmodel.ContactMatchUiState
 import com.rasid.balances.ui.viewmodel.CustomersStats
 import com.rasid.balances.util.ContactMatchQuality
 import com.rasid.balances.util.ContactPhoneMatch
+import kotlinx.coroutines.launch
 import com.rasid.balances.util.NormalizationUtils
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.Checkbox
-import top.yukonga.miuix.kmp.basic.HorizontalDivider
-import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
-import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
-import top.yukonga.miuix.kmp.overlay.OverlayDialog
+import com.rasid.balances.util.StatsImageSharer
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -78,9 +83,10 @@ fun ContactMatchSheet(
     onApply: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    OverlayBottomSheet(
+    FintechBottomSheet(
         show = show,
         title = "مطابقة الأرقام من جهات الاتصال",
+        isDark = isDark,
         onDismissRequest = onDismiss,
     ) {
         Column(
@@ -98,7 +104,7 @@ fun ContactMatchSheet(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        InfiniteProgressIndicator()
+                        FintechProgressSpinner(isDark = isDark)
                         Text(
                             text = "جاري فحص ${state.missingCustomersCount} عميل ومطابقتهم مع جهات الاتصال...",
                             style = RasidTypography.body,
@@ -123,7 +129,7 @@ fun ContactMatchSheet(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = "تم فحص ${state.scannedContactsCount} رقم هاتف محفوظ",
+                                text = "تم فحص ${state.scannedContactsCount} جهة اتصال",
                                 style = RasidTypography.caption,
                                 color = RasidSemanticColors.textSecondary(isDark),
                             )
@@ -153,8 +159,9 @@ fun ContactMatchSheet(
                                     style = RasidTypography.caption,
                                     color = RasidSemanticColors.warningText(isDark),
                                 )
-                                TextButton(
+                                FintechInlineTextButton(
                                     text = if (state.selectedCount == state.matches.size) "إلغاء الكل" else "تحديد الكل",
+                                    color = RasidSemanticColors.primary(isDark),
                                     onClick = { onSelectAll(state.selectedCount < state.matches.size) },
                                 )
                             }
@@ -226,9 +233,10 @@ private fun ContactMatchRowCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Checkbox(
-                state = if (match.selected) ToggleableState.On else ToggleableState.Off,
-                onClick = onToggle,
+            FintechCheckCircle(
+                checked = match.selected,
+                onToggle = onToggle,
+                isDark = isDark,
             )
             Column(
                 modifier = Modifier.weight(1f),
@@ -255,7 +263,7 @@ private fun ContactMatchRowCard(
                     LtrPhoneText(
                         phone = match.formattedPhone,
                         color = RasidSemanticColors.primary(isDark),
-                        fontSizeSp = 13f,
+                        fontSizeSp = 12f,
                     )
                     StatusPill(
                         text = match.quality.label,
@@ -281,25 +289,88 @@ fun AnalyticsDashboardSheet(
     show: Boolean,
     stats: CustomersStats,
     currency: String,
+    availableCurrencies: List<String> = emptyList(),
+    onSelectCurrency: (String) -> Unit = {},
+    businessName: String = "",
     overdueThreshold: Double,
     importBatches: List<ImportBatchEntity>,
+    activeCustomers: List<CustomerEntity> = emptyList(),
     isDark: Boolean,
     onDismiss: () -> Unit,
     onSelectCustomer: (CustomerEntity) -> Unit,
     onQuickWhatsApp: (CustomerEntity) -> Unit,
     onOpenContactMatcher: () -> Unit,
     onOpenOverdueFilter: () -> Unit,
+    onOpenNoPhoneFilter: () -> Unit = {},
     onNavigateToImports: () -> Unit,
+    onToast: (String, Boolean) -> Unit = { _, _ -> },
 ) {
-    val activeBatches = remember(importBatches) {
-        importBatches.filter { !it.isRolledBack }.sortedBy { it.timestamp }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var isSharing by remember { mutableStateOf(false) }
+    val displayCurrency = currency.ifBlank { stats.currency }
+    val activeBatches = remember(importBatches, displayCurrency) {
+        importBatches
+            .filter { !it.isRolledBack && (it.currency.isBlank() || it.currency == displayCurrency) }
+            .sortedBy { it.timestamp }
+    }
+    val currencyCustomers = remember(activeCustomers, displayCurrency) {
+        activeCustomers.filter { it.currency.ifBlank { displayCurrency } == displayCurrency }
     }
     val latestBatch = activeBatches.lastOrNull()
     val fmt = remember { SimpleDateFormat("dd-MM HH:mm", Locale.US) }
 
-    OverlayBottomSheet(
+    FintechBottomSheet(
         show = show,
-        title = "لوحة الإحصائيات وتحليل الاتجاهات",
+        title = "الإحصائيات",
+        isDark = isDark,
+        endAction = {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(RasidSemanticColors.primaryBg(isDark))
+                    .semantics { role = Role.Button }
+                    .clickable(enabled = !isSharing) {
+                        isSharing = true
+                        scope.launch {
+                            val result = StatsImageSharer.shareStatisticsSnapshot(
+                                context = context,
+                                stats = stats,
+                                currency = displayCurrency,
+                                businessName = businessName,
+                                isDark = isDark,
+                            )
+                            isSharing = false
+                            result.onFailure {
+                                onToast("تعذر إنشاء صورة الإحصائيات", true)
+                            }
+                        }
+                    }
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                if (isSharing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        strokeWidth = 2.dp,
+                        color = RasidSemanticColors.primary(isDark),
+                    )
+                } else {
+                    Icon(
+                        imageVector = AppIcons.Share,
+                        contentDescription = "مشاركة",
+                        tint = RasidSemanticColors.primary(isDark),
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+                Text(
+                    text = if (isSharing) "جاري التجهيز" else "مشاركة",
+                    style = RasidTypography.badge,
+                    color = RasidSemanticColors.primary(isDark),
+                )
+            }
+        },
         onDismissRequest = onDismiss,
     ) {
         Column(
@@ -309,51 +380,80 @@ fun AnalyticsDashboardSheet(
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Hero Net Balance KPI
-            val netPositive = stats.netBalance >= -0.004
-            val netColor = if (abs(stats.netBalance) < 0.005) {
-                RasidSemanticColors.settledText(isDark)
-            } else if (netPositive) {
-                RasidSemanticColors.oweText(isDark)
-            } else {
-                RasidSemanticColors.owedToText(isDark)
-            }
-            AppCard(
-                isDark = isDark,
-                containerColor = if (abs(stats.netBalance) < 0.005) {
-                    RasidSemanticColors.cardSurface(isDark)
-                } else if (netPositive) {
-                    RasidSemanticColors.oweBg(isDark)
-                } else {
-                    RasidSemanticColors.owedToBg(isDark)
-                },
-            ) {
+            if (availableCurrencies.size > 1) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    availableCurrencies.forEach { curr ->
+                        FilterChipPill(
+                            label = curr,
+                            selected = curr == displayCurrency,
+                            onClick = { onSelectCurrency(curr) },
+                            isDark = isDark,
+                        )
+                    }
+                }
+            }
+
+            // Obsidian Hero Portfolio Card + Donut Chart Breakdown (Image 4 Monsy style)
+            val netPositive = stats.netBalance >= -0.004
+            val dirTint = when {
+                abs(stats.netBalance) < 0.005 -> Color.White.copy(alpha = 0.85f)
+                netPositive -> RasidPalette.DebitDark
+                else -> RasidPalette.CreditDark
+            }
+            HeroObsidianCard(isDark = isDark) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            text = if (netPositive) "صافي المحفظة (مستحق لنا)" else "صافي المحفظة (مستحق علينا)",
+                            text = when {
+                                abs(stats.netBalance) < 0.005 -> "صافي الرصيد (متوازن)"
+                                netPositive -> "صافي الرصيد (مستحق لنا)"
+                                else -> "صافي الرصيد (مستحق علينا)"
+                            },
                             style = RasidTypography.caption,
-                            color = RasidSemanticColors.textSecondary(isDark),
+                            color = Color.White.copy(alpha = 0.72f),
                         )
                         Text(
-                            text = "${NormalizationUtils.formatAbsAmount(stats.netBalance)} $currency",
+                            text = "${NormalizationUtils.formatAbsAmount(stats.netBalance)} $displayCurrency",
                             style = RasidTypography.heroAmount,
-                            color = netColor,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    StatusPill(
-                        text = "${stats.totalCount} عميل",
-                        textColor = RasidSemanticColors.primary(isDark),
-                        backgroundColor = RasidSemanticColors.primaryBg(isDark),
-                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(dirTint.copy(alpha = 0.18f))
+                            .padding(horizontal = 12.dp, vertical = 5.dp),
+                    ) {
+                        Text(
+                            text = if (availableCurrencies.size > 1) {
+                                "${stats.currencyCustomerCount} / ${stats.totalCount} عميل"
+                            } else {
+                                "${stats.currencyCustomerCount} عميل"
+                            },
+                            style = RasidTypography.badge,
+                            color = dirTint,
+                        )
+                    }
                 }
             }
+
+            // Portfolio Donut Breakdown Card (Image 4 Monsy Ring Chart + Progress Bars)
+            PortfolioDonutBreakdownCard(
+                stats = stats,
+                currency = displayCurrency,
+                isDark = isDark,
+            )
 
             // 2x2 KPI Grid
             Row(
@@ -361,23 +461,24 @@ fun AnalyticsDashboardSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 DashboardKpiCard(
-                    title = "إجمالي عليهم",
+                    title = "إجمالي عليهم (مدين)",
                     value = NormalizationUtils.formatAbsAmount(stats.totalReceivable),
-                    subtitle = "${stats.oweCount} عميل • $currency",
+                    subtitle = "${stats.oweCount} عميل • $displayCurrency",
                     valueColor = RasidSemanticColors.oweText(isDark),
                     isDark = isDark,
                     modifier = Modifier.weight(1f),
                 )
                 DashboardKpiCard(
-                    title = "إجمالي لهم",
+                    title = "إجمالي لهم (دائن)",
                     value = NormalizationUtils.formatAbsAmount(stats.totalPayable),
-                    subtitle = "${stats.owedToCount} عميل • $currency",
+                    subtitle = "${stats.owedToCount} عميل • $displayCurrency",
                     valueColor = RasidSemanticColors.owedToText(isDark),
                     isDark = isDark,
                     modifier = Modifier.weight(1f),
                 )
             }
 
+            val globalWithPhone = (stats.totalCount - stats.missingPhoneCount).coerceAtLeast(0)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -391,23 +492,33 @@ fun AnalyticsDashboardSheet(
                     modifier = Modifier.weight(1f),
                 )
                 DashboardKpiCard(
-                    title = "تغطية أرقام الهواتف",
+                    title = "أرقام الهواتف",
                     value = "${stats.phoneCoveragePercent}%",
-                    subtitle = "${stats.withPhoneCount} من أصل ${stats.totalCount}",
+                    subtitle = "$globalWithPhone من أصل ${stats.totalCount}",
                     valueColor = RasidSemanticColors.primary(isDark),
                     isDark = isDark,
                     modifier = Modifier.weight(1f),
                 )
             }
 
-            // Balance Evolution Trend Chart Across Imports
+            // Balances & Numbers Indicator + Multi-Import Evolution Chart
             PortfolioTrendChartCard(
+                stats = stats,
+                activeCustomers = currencyCustomers,
                 batches = activeBatches,
-                currency = currency,
+                currency = displayCurrency,
                 isDark = isDark,
                 onOpenImports = {
                     onDismiss()
                     onNavigateToImports()
+                },
+                onOpenNoPhone = {
+                    onDismiss()
+                    onOpenNoPhoneFilter()
+                },
+                onSelectCustomer = {
+                    onDismiss()
+                    onSelectCustomer(it)
                 },
             )
 
@@ -521,8 +632,9 @@ fun AnalyticsDashboardSheet(
                             )
                         }
                         if (stats.overdueCount > 0) {
-                            TextButton(
+                            FintechInlineTextButton(
                                 text = "عرض الكل",
+                                color = RasidSemanticColors.primary(isDark),
                                 onClick = {
                                     onDismiss()
                                     onOpenOverdueFilter()
@@ -552,7 +664,7 @@ fun AnalyticsDashboardSheet(
                     } else {
                         val maxDebt = stats.topOverdueCustomers.maxOf { it.balance }.coerceAtLeast(1.0)
                         stats.topOverdueCustomers.forEachIndexed { idx, cust ->
-                            if (idx > 0) HorizontalDivider()
+                            if (idx > 0) FintechDivider(isDark = isDark)
                             val barRatio = (cust.balance / maxDebt).toFloat().coerceIn(0.08f, 1f)
                             Column(
                                 modifier = Modifier
@@ -595,16 +707,20 @@ fun AnalyticsDashboardSheet(
                                             color = RasidSemanticColors.oweText(isDark),
                                         )
                                         if (cust.phone.isNotEmpty()) {
-                                            IconButton(
-                                                onClick = { onQuickWhatsApp(cust) },
-                                                minWidth = 30.dp,
-                                                minHeight = 30.dp,
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(36.dp)
+                                                    .clip(CircleShape)
+                                                    .background(RasidSemanticColors.whatsAppBg(isDark))
+                                                    .semantics { role = Role.Button }
+                                                    .clickable { onQuickWhatsApp(cust) },
+                                                contentAlignment = Alignment.Center,
                                             ) {
                                                 Icon(
                                                     imageVector = AppIcons.Send,
                                                     contentDescription = "تذكير واتساب",
                                                     tint = RasidSemanticColors.whatsAppGreen,
-                                                    modifier = Modifier.size(16.dp),
+                                                    modifier = Modifier.size(15.dp),
                                                 )
                                             }
                                         }
@@ -636,12 +752,19 @@ fun AnalyticsDashboardSheet(
 
 @Composable
 private fun PortfolioTrendChartCard(
+    stats: CustomersStats,
+    activeCustomers: List<CustomerEntity>,
     batches: List<ImportBatchEntity>,
     currency: String,
     isDark: Boolean,
     onOpenImports: () -> Unit,
+    onOpenNoPhone: () -> Unit,
+    onSelectCustomer: (CustomerEntity) -> Unit,
 ) {
     val points = remember(batches) { batches.takeLast(12) }
+    val topBalances = remember(activeCustomers) {
+        activeCustomers.filter { abs(it.balance) > 0.004 }.sortedByDescending { abs(it.balance) }.take(4)
+    }
     val dateFmt = remember { SimpleDateFormat("dd/MM", Locale.US) }
 
     val debitColor = RasidSemanticColors.oweText(isDark)
@@ -654,7 +777,7 @@ private fun PortfolioTrendChartCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -662,19 +785,40 @@ private fun PortfolioTrendChartCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(
-                        imageVector = AppIcons.TrendingUp,
-                        contentDescription = null,
-                        tint = primaryColor,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        text = "تحليل تطور الأرصدة عبر الزمن",
-                        style = RasidTypography.cardTitle,
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(RasidSemanticColors.primaryBg(isDark)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.TrendingUp,
+                            contentDescription = null,
+                            tint = primaryColor,
+                            modifier = Modifier.size(17.dp),
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            text = if (points.size >= 2) "مؤشر الأرصدة والأرقام عبر الزمن" else "مؤشر الأرصدة والأرقام",
+                            style = RasidTypography.cardTitle,
+                            fontSize = 14.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = "أرقام الهواتف ${stats.phoneCoveragePercent}% (${stats.withPhoneCount}/${stats.totalCount})",
+                            style = RasidTypography.caption,
+                            color = RasidSemanticColors.textSecondary(isDark),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
                 if (points.size >= 2) {
                     val firstRec = points.first().totalReceivable
@@ -686,31 +830,17 @@ private fun PortfolioTrendChartCard(
                         textColor = if (diff > 0.004) debitColor else creditColor,
                         backgroundColor = if (diff > 0.004) RasidSemanticColors.oweBg(isDark) else RasidSemanticColors.owedToBg(isDark),
                     )
+                } else if (stats.missingPhoneCount > 0) {
+                    StatusPill(
+                        text = "${stats.missingPhoneCount} بدون رقم",
+                        textColor = RasidSemanticColors.warningText(isDark),
+                        backgroundColor = RasidSemanticColors.warningBg(isDark),
+                        modifier = Modifier.clickable(onClick = onOpenNoPhone),
+                    )
                 }
             }
 
-            if (points.size < 2) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(DesignTokens.SubCardRadius))
-                        .background(RasidSemanticColors.subSurface(isDark))
-                        .clickable(onClick = onOpenImports)
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = "يتكوّن الرسم البياني تلقائياً مع تكرار عمليات الاستيراد",
-                        style = RasidTypography.body,
-                        fontWeight = FontWeight.Medium,
-                    )
-                    Text(
-                        text = "استورد تقريراً ثانياً مستقبلاً لمقارنة اتجاه الديون والتحصيل زمنياً",
-                        style = RasidTypography.caption,
-                        color = RasidSemanticColors.textSecondary(isDark),
-                    )
-                }
-            } else {
+            if (points.size >= 2) {
                 val maxVal = points.maxOf { maxOf(it.totalReceivable, it.totalPayable, 1.0) }.toFloat()
 
                 Canvas(
@@ -725,7 +855,6 @@ private fun PortfolioTrendChartCard(
                     val botPad = 12.dp.toPx()
                     val usableH = (h - topPad - botPad).coerceAtLeast(10f)
 
-                    // Horizontal subtle reference lines
                     for (step in 0..3) {
                         val y = topPad + (usableH * step / 3f)
                         drawLine(
@@ -743,27 +872,38 @@ private fun PortfolioTrendChartCard(
                     }
 
                     val stepX = if (points.size > 1) w / (points.size - 1) else w
-                    val debitPath = Path()
-                    val creditPath = Path()
-                    val netPath = Path()
+                    val debPts = points.mapIndexed { idx, b -> Offset(idx * stepX, yFor(b.totalReceivable)) }
+                    val credPts = points.mapIndexed { idx, b -> Offset(idx * stepX, yFor(b.totalPayable)) }
+                    val netPts = points.mapIndexed { idx, b ->
+                        Offset(idx * stepX, yFor((b.totalReceivable - b.totalPayable).coerceAtLeast(0.0)))
+                    }
 
-                    points.forEachIndexed { idx, batch ->
-                        val x = idx * stepX
-                        val yDeb = yFor(batch.totalReceivable)
-                        val yCred = yFor(batch.totalPayable)
-                        val yNet = yFor((batch.totalReceivable - batch.totalPayable).coerceAtLeast(0.0))
-
-                        if (idx == 0) {
-                            debitPath.moveTo(x, yDeb)
-                            creditPath.moveTo(x, yCred)
-                            netPath.moveTo(x, yNet)
-                        } else {
-                            debitPath.lineTo(x, yDeb)
-                            creditPath.lineTo(x, yCred)
-                            netPath.lineTo(x, yNet)
+                    fun smoothPath(pts: List<Offset>): Path = Path().apply {
+                        if (pts.isEmpty()) return@apply
+                        moveTo(pts[0].x, pts[0].y)
+                        for (i in 0 until pts.lastIndex) {
+                            val p0 = pts[i]
+                            val p1 = pts[i + 1]
+                            val cx = (p0.x + p1.x) / 2f
+                            cubicTo(cx, p0.y, cx, p1.y, p1.x, p1.y)
                         }
                     }
 
+                    val debitPath = smoothPath(debPts)
+                    val debitFillPath = smoothPath(debPts).apply {
+                        lineTo(w, h - botPad)
+                        lineTo(0f, h - botPad)
+                        close()
+                    }
+                    val creditPath = smoothPath(credPts)
+                    val netPath = smoothPath(netPts)
+
+                    drawPath(
+                        path = debitFillPath,
+                        brush = Brush.verticalGradient(
+                            colors = listOf(debitColor.copy(alpha = 0.22f), Color.Transparent),
+                        ),
+                    )
                     drawPath(
                         path = netPath,
                         color = primaryColor.copy(alpha = 0.7f),
@@ -784,10 +924,12 @@ private fun PortfolioTrendChartCard(
                         style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
                     )
 
-                    points.forEachIndexed { idx, batch ->
-                        val x = idx * stepX
-                        drawCircle(color = debitColor, radius = 4.dp.toPx(), center = Offset(x, yFor(batch.totalReceivable)))
-                        drawCircle(color = creditColor, radius = 3.5.dp.toPx(), center = Offset(x, yFor(batch.totalPayable)))
+                    debPts.forEach { pt ->
+                        drawCircle(color = Color.White, radius = 5.5.dp.toPx(), center = pt)
+                        drawCircle(color = debitColor, radius = 3.8.dp.toPx(), center = pt)
+                    }
+                    credPts.forEach { pt ->
+                        drawCircle(color = creditColor, radius = 3.2.dp.toPx(), center = pt)
                     }
                 }
 
@@ -818,6 +960,282 @@ private fun PortfolioTrendChartCard(
                     text = "القمة العليا: ${NormalizationUtils.formatAbsAmount(maxVal.toDouble())} $currency عبر ${points.size} دفعات",
                     style = RasidTypography.caption,
                     color = RasidSemanticColors.textSecondary(isDark),
+                )
+            } else if (topBalances.isNotEmpty()) {
+                val maxAbs = topBalances.maxOf { abs(it.balance) }.coerceAtLeast(1.0)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    topBalances.forEach { c ->
+                        val frac = (abs(c.balance) / maxAbs).toFloat().coerceIn(0.08f, 1f)
+                        val isOwe = c.balance > 0.004
+                        val barColor = if (isOwe) debitColor else creditColor
+                        val barTrack = if (isOwe) RasidSemanticColors.oweBg(isDark) else RasidSemanticColors.owedToBg(isDark)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onSelectCustomer(c) }
+                                .padding(vertical = 2.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = c.name,
+                                    style = RasidTypography.caption,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = RasidSemanticColors.textPrimary(isDark),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = "${NormalizationUtils.formatAbsAmount(c.balance)} ${NormalizationUtils.directionLabel(c.balance)}",
+                                    style = RasidTypography.badge,
+                                    color = barColor,
+                                    maxLines = 1,
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(7.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(barTrack),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .fillMaxWidth(frac)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(barColor),
+                                )
+                            }
+                        }
+                    }
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(DesignTokens.SubCardRadius))
+                        .background(RasidSemanticColors.subSurface(isDark))
+                        .clickable(onClick = onOpenImports)
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = "استورد تقريراً ثانياً لرسم منحنى المقارنة",
+                        style = RasidTypography.caption,
+                        color = RasidSemanticColors.textSecondary(isDark),
+                    )
+                }
+            } else {
+                Text(
+                    text = "مسدّد: ${stats.settledCount} • طرفين: ${stats.dualSideCount} • مؤرشف: ${stats.archivedCount}",
+                    style = RasidTypography.caption,
+                    color = RasidSemanticColors.textSecondary(isDark),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PortfolioDonutBreakdownCard(
+    stats: CustomersStats,
+    currency: String,
+    isDark: Boolean,
+) {
+    val totalVolume = (stats.totalReceivable + stats.totalPayable).coerceAtLeast(0.0)
+    val debitPct = if (totalVolume > 0.0) ((stats.totalReceivable / totalVolume) * 100.0).toInt().coerceIn(0, 100) else 0
+    val creditPct = if (totalVolume > 0.0) (100 - debitPct).coerceIn(0, 100) else 0
+    val overduePctOfRec = if (stats.totalReceivable > 0.0) {
+        ((stats.overdueTotalAmount / stats.totalReceivable) * 100.0).toInt().coerceIn(0, 100)
+    } else 0
+
+    val debitColor = RasidSemanticColors.oweText(isDark)
+    val creditColor = RasidSemanticColors.owedToText(isDark)
+    val warnColor = RasidSemanticColors.warningText(isDark)
+    val primaryColor = RasidSemanticColors.primary(isDark)
+    val trackColor = RasidSemanticColors.subSurface(isDark)
+
+    AppCard(isDark = isDark) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("توزيع الرصيد", style = RasidTypography.cardTitle)
+                Text(
+                    text = "${stats.phoneCoveragePercent}% أرقام",
+                    style = RasidTypography.badge,
+                    color = primaryColor,
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier.size(152.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val strokePx = 18.dp.toPx()
+                        val pad = strokePx / 2f
+                        val arcSize = Size(size.width - strokePx, size.height - strokePx)
+                        val topLeft = Offset(pad, pad)
+
+                        drawArc(
+                            color = trackColor,
+                            startAngle = 0f,
+                            sweepAngle = 360f,
+                            useCenter = false,
+                            topLeft = topLeft,
+                            size = arcSize,
+                            style = Stroke(width = strokePx, cap = StrokeCap.Round),
+                        )
+
+                        if (totalVolume > 0.0) {
+                            val debitSweep = (stats.totalReceivable / totalVolume).toFloat() * 340f
+                            val creditSweep = (stats.totalPayable / totalVolume).toFloat() * 340f
+                            var cursor = -90f
+                            if (debitSweep > 4f) {
+                                drawArc(
+                                    color = debitColor,
+                                    startAngle = cursor,
+                                    sweepAngle = debitSweep,
+                                    useCenter = false,
+                                    topLeft = topLeft,
+                                    size = arcSize,
+                                    style = Stroke(width = strokePx, cap = StrokeCap.Round),
+                                )
+                                cursor += debitSweep + 10f
+                            }
+                            if (creditSweep > 4f) {
+                                drawArc(
+                                    color = creditColor,
+                                    startAngle = cursor,
+                                    sweepAngle = creditSweep,
+                                    useCenter = false,
+                                    topLeft = topLeft,
+                                    size = arcSize,
+                                    style = Stroke(width = strokePx, cap = StrokeCap.Round),
+                                )
+                            }
+                        }
+                    }
+
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = NormalizationUtils.formatAbsAmount(totalVolume),
+                            style = RasidTypography.kpiAmount,
+                            color = RasidSemanticColors.textPrimary(isDark),
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = "حجم الأرصدة ($currency)",
+                            style = RasidTypography.badge,
+                            color = RasidSemanticColors.textMuted(isDark),
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                BreakdownAllocationRow(
+                    label = "عليهم (مدين)",
+                    amountText = NormalizationUtils.formatAbsAmount(stats.totalReceivable),
+                    pct = debitPct,
+                    color = debitColor,
+                    trackBg = RasidSemanticColors.oweBg(isDark),
+                    isDark = isDark,
+                )
+                BreakdownAllocationRow(
+                    label = "لهم (دائن)",
+                    amountText = NormalizationUtils.formatAbsAmount(stats.totalPayable),
+                    pct = creditPct,
+                    color = creditColor,
+                    trackBg = RasidSemanticColors.owedToBg(isDark),
+                    isDark = isDark,
+                )
+                if (stats.overdueCount > 0) {
+                    BreakdownAllocationRow(
+                        label = "متأخرات من إجمالي المدين",
+                        amountText = NormalizationUtils.formatAbsAmount(stats.overdueTotalAmount),
+                        pct = overduePctOfRec,
+                        color = warnColor,
+                        trackBg = RasidSemanticColors.warningBg(isDark),
+                        isDark = isDark,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BreakdownAllocationRow(
+    label: String,
+    amountText: String,
+    pct: Int,
+    color: Color,
+    trackBg: Color,
+    isDark: Boolean,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(color),
+                )
+                Text(label, style = RasidTypography.caption, color = RasidSemanticColors.textSecondary(isDark))
+            }
+            Text(
+                text = "$amountText ($pct%)",
+                style = RasidTypography.badge,
+                color = color,
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .clip(RoundedCornerShape(50))
+                .background(trackBg),
+        ) {
+            if (pct > 0) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth((pct / 100f).coerceIn(0.04f, 1f))
+                        .clip(RoundedCornerShape(50))
+                        .background(color),
                 )
             }
         }
@@ -905,9 +1323,10 @@ fun BackupInspectDialog(
         else -> "فحص سلامة النسخة الاحتياطية"
     }
 
-    OverlayDialog(
+    FintechDialog(
         show = state.showInspectSheet,
         title = dialogTitle,
+        isDark = isDark,
         onDismissRequest = onDismiss,
     ) {
         Column(
@@ -922,12 +1341,12 @@ fun BackupInspectDialog(
                             .padding(vertical = 20.dp),
                         horizontalArrangement = Arrangement.Center,
                     ) {
-                        InfiniteProgressIndicator()
+                        FintechProgressSpinner(isDark = isDark)
                     }
                 }
                 state.needsPasswordPrompt -> {
                     Text(
-                        text = "هذه النسخة محمية بتشفير AES-256. أدخل كلمة المرور للتحقق من المحتوى.",
+                        text = "نسخة مشفرة AES-256 — أدخل كلمة المرور",
                         style = RasidTypography.body,
                         color = RasidSemanticColors.textSecondary(isDark),
                     )
@@ -950,16 +1369,19 @@ fun BackupInspectDialog(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        TextButton(
+                        SecondaryActionButton(
                             text = "إلغاء",
+                            isDark = isDark,
                             onClick = onDismiss,
                             modifier = Modifier.weight(1f),
                         )
-                        TextButton(
+                        SecondaryActionButton(
                             text = "تحقق",
-                            onClick = { onSubmitPassword(passInput) },
+                            isDark = isDark,
+                            containerColor = RasidSemanticColors.primary(isDark),
+                            textColor = Color.White,
                             enabled = passInput.isNotEmpty(),
-                            colors = ButtonDefaults.textButtonColorsPrimary(),
+                            onClick = { onSubmitPassword(passInput) },
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -986,8 +1408,9 @@ fun BackupInspectDialog(
                             color = RasidSemanticColors.oweText(isDark),
                         )
                     }
-                    TextButton(
+                    SecondaryActionButton(
                         text = "إغلاق",
+                        isDark = isDark,
                         onClick = onDismiss,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -1010,7 +1433,7 @@ fun BackupInspectDialog(
                             modifier = Modifier.size(20.dp),
                         )
                         Text(
-                            text = "تم التحقق من السلامة والتوقيع SHA-256 بنجاح" + if (s.isEncrypted) " (مشفرة 🔒)" else "",
+                            text = "النسخة سليمة وموثقة SHA-256" + if (s.isEncrypted) " (مشفرة)" else "",
                             style = RasidTypography.badge,
                             color = RasidSemanticColors.owedToText(isDark),
                         )
@@ -1048,7 +1471,7 @@ fun BackupInspectDialog(
 
                     if (state.isRestoreIntent) {
                         Text(
-                            text = "تنبيه: ستستبدل الاستعادة جميع البيانات الحالية بمحتوى هذه النسخة.",
+                            text = "تنبيه: ستُستبدل البيانات الحالية بمحتوى هذه النسخة.",
                             style = RasidTypography.caption,
                             color = RasidSemanticColors.warningText(isDark),
                         )
@@ -1056,24 +1479,25 @@ fun BackupInspectDialog(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            TextButton(
+                            SecondaryActionButton(
                                 text = "إلغاء",
+                                isDark = isDark,
                                 onClick = onDismiss,
                                 modifier = Modifier.weight(1f),
                             )
-                            TextButton(
+                            SecondaryActionButton(
                                 text = "استعادة كاملة",
+                                isDark = isDark,
+                                containerColor = RasidSemanticColors.primary(isDark),
+                                textColor = Color.White,
                                 onClick = onConfirmRestore,
-                                colors = ButtonDefaults.textButtonColorsPrimary(),
                                 modifier = Modifier.weight(1f),
                             )
                         }
                     } else {
-                        TextButton(
+                        PrimaryActionButton(
                             text = "حسناً",
                             onClick = onDismiss,
-                            colors = ButtonDefaults.textButtonColorsPrimary(),
-                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                 }

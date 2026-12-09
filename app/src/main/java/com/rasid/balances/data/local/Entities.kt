@@ -16,7 +16,7 @@ import androidx.room.PrimaryKey
 @Entity(
     tableName = "customers",
     indices = [
-        Index(value = ["normalizedName"], unique = true),
+        Index(value = ["normalizedName"], unique = false),
         Index(value = ["normalizedPhone"]),
         Index(value = ["isArchived"]),
     ],
